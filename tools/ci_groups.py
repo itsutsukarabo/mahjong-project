@@ -8,6 +8,7 @@
   python -I -X utf8 tools/ci_groups.py pytest-times a.xml b.xml ...   # 記録の時間（PYTEST_TIMES）を junit の XML から書き直す
   python -I -X utf8 tools/ci_groups.py pytest-local <組> 手元の時間.json  # 手元の検査（check.sh）の組。手元の Windows の時間で分ける（B1、オーナー 2026-12-30）
   python -I -X utf8 tools/ci_groups.py check-local 手元の時間.json       # 手元の組でも、どのファイルもちょうど 1 つの組に入るか
+  python -I -X utf8 tools/ci_groups.py pytest-local-seconds <組> 手元の時間.json  # その手元の組の見込みの秒（整数。check.sh の組の時間の上限に使う。Q-フィーバー-22）
   python -I -X utf8 tools/ci_groups.py local-times 手元の時間.json a.xml b.xml ...  # 手元の検査が通った時の XML から、手元の時間を書き直す
   python -I -X utf8 tools/ci_groups.py slow-tests nextest.log [秒]    # cargo nextest の出力から、秒（既定 60）を超えたテストを長い順に Markdown の表で書く（落とさない。DEV_SETUP §6.2 の O4）
 
@@ -206,6 +207,8 @@ def main(a):
     elif a[:1] == ["pytest-local"] and len(a) == 3 and a[1] in [str(i + 1) for i in range(PYTEST_GROUPS)]:
         for f in pytest_groups(pytest_files(), local_times(a[2])[0])[0][int(a[1]) - 1]:
             print((TESTS / f).relative_to(ROOT).as_posix())
+    elif a[:1] == ["pytest-local-seconds"] and len(a) == 3 and a[1] in [str(i + 1) for i in range(PYTEST_GROUPS)]:
+        print(round(pytest_groups(pytest_files(), local_times(a[2])[0])[1][int(a[1]) - 1]))
     elif a[:1] == ["check-local"] and len(a) == 2:
         times, what = local_times(a[1])
         _, total = check_groups(pytest_files(), times, "手元の組")

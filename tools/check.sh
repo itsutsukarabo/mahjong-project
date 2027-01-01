@@ -132,15 +132,22 @@ rust_tests() {
   fi
 }
 py_tests() {
-  local files
+  local files est=0 limit
   if [ "$1" = docs ]; then
     files=python/mjrl/tests/test_learning_checks.py # docs を読む python のテスト（pydocs の段）
   else
     files="$("$PY" -I -X utf8 tools/ci_groups.py pytest-local "$1" "$PY_TIMES_USED" | tr -d '\r')" && [ -n "$files" ] || return 1
+    est="$("$PY" -I -X utf8 tools/ci_groups.py pytest-local-seconds "$1" "$PY_TIMES_USED" | tr -d '\r')" || return 1
   fi
+  # 組の時間の上限（Q-フィーバー-22 の答え a、オーナー 2027-01-01 18:50）：見込みの 3 倍か 60 分の大きい方。越えたら tools/run_deadline.py が
+  # 起動した木だけを確かめて止め、終了コード 124（下で「pytest-N: TIMEOUT」）。1 つのテストが 10 分を越えたら、pytest の faulthandler が
+  # 全部のスレッドの traceback をログに書く（止まったテストの名前が分かる。止めはしない）。MJ_CHECK_PYTEST_DEADLINE・MJ_CHECK_FAULT_SEC はテスト用
+  limit="${MJ_CHECK_PYTEST_DEADLINE:-$((est * 3 > 3600 ? est * 3 : 3600))}"
+  echo "pytest-$1: 時間の上限 ${limit} 秒（見込み ${est} 秒）"
   # shellcheck disable=SC2086 # ファイルの名前に空白はない
   # テストごとの結果を $LOGS/pytest-<組>.xml にも書く（回ごとに、通る・落ちる・飛ばされる・xfail をテストの名前で比べるため。オーナー 2026-12-27）
-  MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest $files -q -p no:cacheprovider --durations=5 \
+  MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -I -X utf8 tools/run_deadline.py --seconds "$limit" --name "pytest-$1" -- \
+    "$PY" -m uv run --frozen pytest $files -q -p no:cacheprovider --durations=5 -o faulthandler_timeout="${MJ_CHECK_FAULT_SEC:-600}" \
     --junitxml="$LOGS/pytest-$1.xml"
 }
 web_tests() {
@@ -191,7 +198,10 @@ for g in "${groups[@]}"; do
 done
 bad="" py_bad=""
 for k in "${!names[@]}"; do
-  if wait "${pids[$k]}"; then s=ok; else s=FAILED bad=1; fi
+  rc=0
+  wait "${pids[$k]}" || rc=$?
+  # 124 は組の時間の上限で止めた（tools/run_deadline.py）
+  if [ "$rc" -eq 0 ]; then s=ok; elif [ "$rc" -eq 124 ]; then s=TIMEOUT bad=1; else s=FAILED bad=1; fi
   if [ "${names[$k]}" = rust ]; then
     # 並べた仕事は cargo のテスト→web なので、それぞれの終了コードで分けて出す
     if has rust; then
@@ -216,7 +226,7 @@ if [ -z "$py_bad" ] && has pytest; then
     echo "注意：手元の時間の記録を書き直せませんでした（検査の結果は変わりません）"
 fi
 if [ -n "$bad" ]; then
-  grep -hsE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/rust.log "$LOGS"/pytest-*.log | sort -u | head -40 || true
+  grep -hsE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR |^pytest-[0-9a-z]+: TIMEOUT|^止め(た|ずに残した)：|^Timeout \(" "$LOGS"/rust.log "$LOGS"/pytest-*.log | sort -u | head -40 || true
   grep -hsE " (FAIL|×) | error TS[0-9]+|ERR_PNPM" "$LOGS"/web.log | sort -u | head -20 || true
   echo "TESTS FAILED（くわしくは $LOGS）"
   exit 1

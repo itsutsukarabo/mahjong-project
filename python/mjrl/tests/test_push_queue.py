@@ -34,6 +34,11 @@ if [ -n "${CHECK_PRIORITY:-}" ]; then "$CHECK_PYTHON" -I "$CHECK_PRIORITY"; fi
 if [ -n "${CHECK_ENV_LOG:-}" ]; then echo "${OMP_NUM_THREADS:--} ${MKL_NUM_THREADS:--} ${RAYON_NUM_THREADS:--} ${MJ_CHECK_TEST_THREADS:--}" >>"$CHECK_ENV_LOG"; fi
 echo "said by ${w%-*}"
 if [ -n "${MJ_CHECK_LOGS:-}" ]; then echo "detail ${CHECK_FAIL:-ok}" >"$MJ_CHECK_LOGS/pytest-2.log"; fi
+# 止まる組（Q-フィーバー-22）：本物の tools/run_deadline.py の上限で、眠り続ける python を止める。止まる python の PID を書く
+if [ -n "${CHECK_STUCK:-}" ]; then
+  "$CHECK_PYTHON" -I tools/run_deadline.py --seconds "$CHECK_STUCK" --name pytest-1 -- "$CHECK_PYTHON" -I -c \
+    "import os, time; open(os.environ['CHECK_LOG'] + '.stuck', 'w').write(str(os.getpid())); time.sleep(300)" || exit $?
+fi
 [ -z "${CHECK_FAIL:-}" ]
 """
 # 自分と、自分が起動した子の優先度を書く
@@ -105,6 +110,7 @@ class Repos:
         (seed / ".githooks").mkdir()
         shutil.copy(ROOT / "tools" / "push.sh", seed / "tools" / "push.sh")
         shutil.copy(ROOT / "tools" / "realign.sh", seed / "tools" / "realign.sh")
+        shutil.copy(ROOT / "tools" / "run_deadline.py", seed / "tools" / "run_deadline.py")
         hook = (ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
         for path, text in (("tools/check.sh", CHECK), (".githooks/pre-push", hook)):
             (seed / path).write_text(text, encoding="utf-8", newline="\n")
@@ -2087,3 +2093,154 @@ def test_every_playwright_install_in_the_workflows_sets_apt_timeouts_first():
             for key in ('Acquire::Retries "3"', 'Acquire::http::Timeout "30"', 'Acquire::https::Timeout "30"'):
                 assert key in text, (wf.name, key)
     assert seen >= 5, seen  # ci.yml の 2 つ・nightly・stream-soak・web-snapshots
+
+
+# ---- 組の時間の上限（tools/run_deadline.py、Q-フィーバー-22 の答え a、オーナー 2027-01-01 18:50）
+
+
+def _deadline_mod():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("run_deadline", ROOT / "tools" / "run_deadline.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _sleeper(tmp_path, name, seconds=300):
+    """テストが起動して PID を持つ、眠るだけの python（ほかのプロセスの代わり）"""
+    return subprocess.Popen([sys.executable, "-I", "-c", f"import time; time.sleep({seconds})"])
+
+
+def test_a_command_over_the_limit_is_stopped_with_its_own_tree_only(tmp_path):
+    rd = _deadline_mod()
+    other = _sleeper(tmp_path, "other")  # 木の外（止めてはいけない）
+    try:
+        kid = tmp_path / "kid.pid"
+        code = (
+            "import subprocess, sys, time\n"
+            f"c = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(300)'])\n"
+            f"open({str(kid)!r}, 'w').write(str(c.pid))\n"
+            "time.sleep(300)\n"
+        )
+        t = time.monotonic()
+        r = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "run_deadline.py"), "--seconds", "4", "--name", "pytest-9", "--",
+             sys.executable, "-I", "-c", code],
+            capture_output=True, text=True, encoding="utf-8", timeout=120,
+        )
+        took = time.monotonic() - t
+        assert r.returncode == 124, (r.returncode, r.stderr)
+        assert "pytest-9: TIMEOUT" in r.stderr, r.stderr
+        assert took < 60, took
+        k = int(kid.read_text())
+        # 親から先に：最初の「止めた」の行は起動したコマンド、子（孫）の行はその後（Windows の venv の python.exe は、下にもう 1 つ python を起こす）
+        lines = [x for x in r.stderr.splitlines() if x.startswith("止めた：")]
+        stopped = [int(x.split()[0]) for x in (y.split("PID", 1)[1] for y in lines)]
+        assert len(stopped) >= 2 and k in stopped[1:], r.stderr
+        for _ in range(50):
+            if all(rd.ctime(x) is None for x in stopped):
+                break
+            time.sleep(0.1)
+        assert all(rd.ctime(x) is None for x in stopped), "止めた木の物が残った"
+        assert "止めずに残した" not in r.stderr, r.stderr
+        assert other.poll() is None, "木の外のプロセスを止めた"
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a_command_within_the_limit_keeps_its_exit_code_and_output(tmp_path):
+    r = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "run_deadline.py"), "--seconds", "60", "--name", "pytest-9", "--",
+         sys.executable, "-I", "-c", "print('hello'); raise SystemExit(3)"],
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )
+    assert r.returncode == 3 and r.stdout.strip() == "hello" and r.stderr == "", (r.returncode, r.stdout, r.stderr)
+
+
+def test_a_reused_pid_is_left_alone(tmp_path):
+    rd = _deadline_mod()
+    other = _sleeper(tmp_path, "other")
+    try:
+        t = rd.ctime(other.pid)
+        assert t is not None
+        ok, why = rd.kill_checked(other.pid, t - 1)  # 写した時刻と違う：使い回しの PID とみなす
+        assert not ok and "違う" in why
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a_stuck_pytest_is_stopped_and_the_log_names_the_test(tmp_path):
+    (tmp_path / "test_stuck.py").write_text("import time\n\ndef test_stuck_right_here():\n    time.sleep(300)\n", encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "run_deadline.py"), "--seconds", "20", "--name", "pytest-9", "--",
+         sys.executable, "-m", "pytest", "test_stuck.py", "-q", "-p", "no:cacheprovider", "-o", "faulthandler_timeout=3"],
+        cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=180,
+    )
+    out = r.stdout + r.stderr
+    assert r.returncode == 124, out
+    assert "Timeout (" in out and "test_stuck_right_here" in out, out
+    assert "pytest-9: TIMEOUT" in out
+
+
+def test_without_the_limit_a_stuck_command_does_not_end(tmp_path):
+    # 直す前の形（pytest を上限なしで回す）では、止まったテストは終わらない（今日 15:31〜の対戦の push.sh の pytest-3）
+    p = _sleeper(tmp_path, "stuck")
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            p.wait(timeout=8)
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_check_sh_runs_each_pytest_group_under_the_limit_and_says_timeout():
+    s = (ROOT / "tools" / "check.sh").read_text(encoding="utf-8")
+    body = s[s.index("py_tests() {") : s.index("\n}\n", s.index("py_tests() {"))]
+    assert "tools/run_deadline.py --seconds \"$limit\" --name \"pytest-$1\" --" in body
+    assert "-o faulthandler_timeout=\"${MJ_CHECK_FAULT_SEC:-600}\"" in body
+    assert "$((est * 3 > 3600 ? est * 3 : 3600))" in body
+    assert "ci_groups.py pytest-local-seconds" in body
+    loop = s[s.index('for k in "${!names[@]}"; do') :]
+    assert 'elif [ "$rc" -eq 124 ]; then s=TIMEOUT bad=1' in loop
+    # taskkill（/T も）をコマンドとして使わない（説明の文にだけ出る。SESSION_RULES 8 版 §6）
+    assert not re.search(r"^[^#]*\btaskkill\b", s, re.M)
+    rd = (ROOT / "tools" / "run_deadline.py").read_text(encoding="utf-8")
+    assert "taskkill" not in rd[rd.index('"""', rd.index('"""') + 3) + 3 :]
+
+
+def test_group_seconds_are_the_group_totals(tmp_path):
+    times = tmp_path / "t.json"
+    times.write_text("{}", encoding="utf-8")
+    run = lambda *a: subprocess.run([sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "ci_groups.py"), *a],
+                                    capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    total = run("check-local", str(times)).split(", ")[-3:]
+    got = [run("pytest-local-seconds", g, str(times)).strip() for g in ("1", "2", "3")]
+    want = [x.strip().rstrip("s") for x in total]
+    assert [int(g) for g in got] == [round(float(w)) for w in want], (got, total)
+
+
+def test_a_stuck_check_is_stopped_the_slot_is_returned_and_nothing_is_pushed(repos):
+    rd = _deadline_mod()
+    other = _sleeper(repos.tmp, "other")
+    try:
+        a = repos.clone("a")
+        repos.commit(a, "fa")
+        t = time.monotonic()
+        rc, out = repos.finish(repos.start(a, CHECK_STUCK="4", CHECK_PYTHON=Path(sys.executable).as_posix()), seconds=300)
+        assert rc != 0 and "fa" not in repos.files(), out
+        assert not repos.lock.exists() and slots(repos) == [], out
+        assert time.monotonic() - t < 200
+        stuck = int(Path(str(repos.check_log) + ".stuck").read_text())
+        for _ in range(50):
+            if rd.ctime(stuck) is None:
+                break
+            time.sleep(0.1)
+        assert rd.ctime(stuck) is None, "止まった python が残った"
+        assert other.poll() is None, "検査の外のプロセスを止めた"
+    finally:
+        other.kill()
+        other.wait()
