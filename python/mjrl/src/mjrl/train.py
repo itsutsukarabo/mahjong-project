@@ -50,8 +50,15 @@ from .timing import Gpu, GpuSampler, Timer
 IDLESS_KEYS = ("dropped_decisions", "dropped_actions", "auto_played")
 
 
-def build_model(cfg: Config, dims: Dims, dev: torch.device) -> MjModel:
-    return MjModel(cfg.model, dims).to(dev)
+def build_model(cfg: Config, dims: Dims, dev: torch.device, fresh: bool = True, source: str = "") -> MjModel:
+    """fresh：新しく作るモデル（rules_x3 の列の一覧が空なら今の一覧で作る）。重みを読むためなら False（一覧が空ならエラー、MjModel）"""
+    return MjModel(cfg.model, dims, fresh=fresh, source=source).to(dev)
+
+
+def saved_rules_x3_keys(d: dict) -> list[str]:
+    """読み込んだ中身（チェックポイント・モデルのファイル）に、重みと一緒に残した rules_x3 の列の一覧（なければ空）"""
+    keys = (d.get("model_cfg") or {}).get("rules_x3_keys") or ((d.get("config") or {}).get("model") or {}).get("rules_x3_keys")
+    return list(keys or [])
 
 
 def model_file(model: MjModel, cfg: Config, update: int, weights: dict | None = None) -> dict:
@@ -153,7 +160,7 @@ def load_model_file(path: Path, dev: torch.device) -> MjModel:
     from .config import ModelCfg
 
     d = torch.load(path, map_location=dev, weights_only=False)
-    m = MjModel(ModelCfg(**d["model_cfg"]), Dims(**d["dims"])).to(dev)
+    m = MjModel(ModelCfg(**d["model_cfg"]), Dims(**d["dims"]), source=f"model_cfg of {path}").to(dev)
     m.load_state_dict(upgrade_state_dict(d["model"]))
     m.eval()
     return m
@@ -204,7 +211,6 @@ class Trainer:
         ck = checkpoint.latest(run_dir / "ckpt") if resume else None
         self.state = checkpoint.load(ck, self.dev) if ck else None
         if self.state is None:
-            (run_dir / "config.json").write_text(json.dumps(cfg.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
             if self.stats_log.lines():
                 raise RuntimeError(f"{run_dir} has stats but no checkpoint; use a new run dir")
         else:
@@ -212,7 +218,16 @@ class Trainer:
         self.collector = Collector(cfg, self.pool, self.dev, first_game_index)
         env = self.collector.env
         self.dims = dims_of(env)
-        self.model = build_model(cfg, self.dims, self.dev)
+        # rules_x3 の列の一覧（CURRICULUM_V2 §16 の 1）：再開は読むチェックポイント、init_from はその重みのファイルに残した一覧で作る
+        # （設定の toml の一覧は空。2027-01-01 まで、空なら今の一覧で作ったので、列が増えた後の再開で重みと合わなくなる形だった）
+        src = torch.load(cfg.init_from, map_location=self.dev, weights_only=False) if self.state is None and cfg.init_from else None
+        from_d, where = (self.state, str(ck)) if self.state is not None else (src, cfg.init_from) if src is not None else (None, "")
+        if from_d is not None and getattr(cfg.model, "rules_x3", False) and not cfg.model.rules_x3_keys:
+            cfg.model.rules_x3_keys = saved_rules_x3_keys(from_d)
+        self.model = build_model(cfg, self.dims, self.dev, fresh=self.state is None, source=where or "a new run")
+        if self.state is None:
+            # モデルが rules_x3 の列の一覧を埋めた後に書く（2027-01-01 まで、埋める前に書いたので config.json の一覧は空だった）
+            (run_dir / "config.json").write_text(json.dumps(cfg.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
         self.model.set_grad_checkpoint(cfg.gpu.grad_checkpoint)
         if getattr(self.model, "predict", None) is not None or getattr(self.model, "predict2", None) is not None:
             self.model.predict_branch_coef = cfg.predict_loss.branch
@@ -224,7 +239,6 @@ class Trainer:
             self._restore(self.state, ck)
             self._extend(run_dir / "config.json")
         elif cfg.init_from:
-            src = torch.load(cfg.init_from, map_location=self.dev, weights_only=False)
             self.model.load_state_dict(upgrade_state_dict(src["model"]))
             self.events_log.append(
                 {"event": "init_from", "path": cfg.init_from, "source_update": src.get("update"), "source_name": src.get("name"), "time": time.time()}

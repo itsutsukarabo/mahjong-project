@@ -69,9 +69,9 @@ def test_model_without_fever_opp_is_unchanged_and_with_it_reads_the_array():
     env = mj_py.VecEnv(rules="fever-sanma", num_tables=2, seed=0, threads=1, obs_x=3, reward="none", fever_opp=True)
     d = dims_of(env)
     torch.manual_seed(0)
-    m0 = MjModel(_cfg(False).model, d)
+    m0 = MjModel(_cfg(False).model, d, fresh=True)
     torch.manual_seed(0)
-    m1 = MjModel(_cfg(True).model, d)
+    m1 = MjModel(_cfg(True).model, d, fresh=True)
     s0, s1 = m0.state_dict(), m1.state_dict()
     # 今の版のモデルには足した層がない（fever_opp なしでは層を作らず、乱数も使わないので、今の版の初めの値は前と同じ）
     assert not any(k.startswith("x_fever_opp") for k in s0)
@@ -107,7 +107,7 @@ def test_needs_fever_x():
     cfg["model"]["fever_x"] = False
     env = mj_py.VecEnv(rules="fever-sanma", num_tables=1, seed=0, threads=1, obs_x=3, reward="none")
     with pytest.raises(ValueError, match="fever_x"):
-        MjModel(from_dict(cfg).model, dims_of(env))
+        MjModel(from_dict(cfg).model, dims_of(env), fresh=True)
 
 
 def test_onnx_inputs_grow_only_for_fever_opp_models():
@@ -115,8 +115,8 @@ def test_onnx_inputs_grow_only_for_fever_opp_models():
     from mjrl.model import MjModel, X3_KEYS, dims_of
 
     env = mj_py.VecEnv(rules="fever-sanma", num_tables=1, seed=0, threads=1, obs_x=3, reward="none")
-    m0 = MjModel(_cfg(False).model, dims_of(env))
-    m1 = MjModel(_cfg(True).model, dims_of(env))
+    m0 = MjModel(_cfg(False).model, dims_of(env), fresh=True)
+    m1 = MjModel(_cfg(True).model, dims_of(env), fresh=True)
     assert x_inputs(m0) == [*X3_KEYS, "fever_x"]
     assert x_inputs(m1) == [*X3_KEYS, "fever_x", "fever_opp"]
     assert policy_inputs(m0)[-1] == "fever_x" and policy_inputs(m1)[-1] == "fever_opp"

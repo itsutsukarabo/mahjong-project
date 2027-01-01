@@ -23,7 +23,7 @@ def build(cfg, ckpt: Path, dims, ranker_from: Path | None = None) -> tuple[torch
     from .model import MjModel, upgrade_state_dict
 
     src = torch.load(ckpt, map_location="cpu", weights_only=False)
-    model = MjModel(cfg.model, dims)
+    model = MjModel(cfg.model, dims, fresh=True)
     missing, unexpected = model.load_state_dict(upgrade_state_dict(src["model"]), strict=False)
     added = ("pred_policy3.", "p3_h.", "rank_net") + (OBS_V2_PREFIXES if getattr(cfg.model, "obs_v2", False) else ())
     new = sorted(k for k in missing if not k.startswith(added))

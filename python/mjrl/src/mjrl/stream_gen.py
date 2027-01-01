@@ -227,7 +227,7 @@ class Generator:
             d = torch.load(ck, map_location="cpu", weights_only=False)
             # latest も EMA の重みで打つ（評価・採用と同じ重み。オーナー 2026-12-24）。EMA のないチェックポイントは学習中の重み
             dw, weights = stream_weights(d)
-            m, upd = model_from_dict(dw, self.cfg, self.dims)
+            m, upd = model_from_dict(dw, self.cfg, self.dims, source=str(ck))
             m.eval()
             self.ranker = load_ranker_from(d, self.cfg, self.n)
             self.latest = (m, upd, ck.name)
@@ -677,9 +677,28 @@ def stop_cmd(a) -> bool:
     return ok_all
 
 
+def check_cmd(a) -> int:
+    """入れ替えの前の確かめ（オーナー 2027-01-01 23:10・23:20。8793 の入れ替えで、新しい環境が動かす run の重みを読めなかった）：
+    この環境で、--run の一番新しい重み（serve と同じ道。--seats が snap:<N> ならその版）を読み、1 局作れるか。
+    作った局は一時のフォルダに書いて消す（--out の作り置き・state.json には触らない）。通れば 0、落ちれば 1 を返し、結果を JSON の 1 行で出す"""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="stream_check_") as tmp:
+        try:
+            g = Generator(Path(a.run), Path(tmp), a.seats.split(","), a.modes.split(","), a.threads, a.keep, min_ckpt_age=0.0,
+                          predict_detail=not a.no_predict_detail, max_lag=a.max_lag, rules=a.rules)
+            meta = g.play_one()
+        except Exception as ex:  # noqa: BLE001
+            print(json.dumps({"ok": False, "run": a.run, "error": scrub(repr(ex))}, ensure_ascii=False), flush=True)
+            return 1
+    print(json.dumps({"ok": True, "run": a.run, "model": g.st.model_label, "model_file": g.st.model_file, "model_weights": g.st.model_weights,
+                      "players": meta.get("players"), **runtime_info(False)}, ensure_ascii=False), flush=True)
+    return 0
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["serve", "child", "stop"])
+    ap.add_argument("cmd", choices=["serve", "child", "stop", "check"])
     ap.add_argument("--run", default="runs/s1b5", help="実験のフォルダ（config.json と ckpt/ を読む）")
     ap.add_argument("--out", default="stream", help="作った牌譜・状態・PID を置くフォルダ（runs/ の実験のフォルダとは別）")
     ap.add_argument("--port", type=int, default=8790)
@@ -698,6 +717,8 @@ def main() -> None:
     a, rest = ap.parse_known_args()
     if a.cmd == "stop":
         stop_cmd(a)
+    elif a.cmd == "check":
+        sys.exit(check_cmd(a))
     elif a.cmd == "child":
         serve(a)
     else:

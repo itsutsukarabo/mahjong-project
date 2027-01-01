@@ -58,12 +58,13 @@ def fever2_run(tmp_path: Path) -> Path:
     cfg = from_dict(d)
     run = tmp_path / "run"
     (run / "ckpt").mkdir(parents=True)
-    (run / "config.json").write_text(json.dumps(cfg.to_dict(), ensure_ascii=False), encoding="utf-8")
     e = cfg.env
     probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
     torch.manual_seed(0)
-    m = MjModel(cfg.model, dims_of(probe))
-    torch.save({"model": m.state_dict(), "update": 5}, run / "ckpt" / "u0000005.pt")
+    m = MjModel(cfg.model, dims_of(probe), fresh=True)
+    # 学習と同じ形：config.json とチェックポイントの config は、モデルが rules_x3 の列の一覧を埋めた後の設定（2027-01-01 から、train.py）
+    (run / "config.json").write_text(json.dumps(cfg.to_dict(), ensure_ascii=False), encoding="utf-8")
+    torch.save({"model": m.state_dict(), "update": 5, "config": cfg.to_dict()}, run / "ckpt" / "u0000005.pt")
     return run
 
 

@@ -27,6 +27,10 @@ uv run python -m mjrl.stream_gen stop --out stream
 入れ替えの手順（push の後、mahjong-project で）：
 1. `git pull --ff-only`（学習のプロセスは読み込み済みのコードで動き続ける。Python のファイルだけの変更なら、次に起動したときに読まれる）
 2. 配信の環境を作り直す：`UV_PROJECT_ENVIRONMENT=.venv-stream python -m uv sync --reinstall-package mj-py`（初めてなら `--reinstall-package` なしで作る）
+   - **止める前の確かめ**（オーナー 2027-01-01 23:10・23:20）：新しい環境で、動かす run の一番新しい重みを読み、1 局作れること：
+     `<新しい環境>/Scripts/python -m mjrl.stream_gen check --run runs/<実験> --seats <serve と同じ>`（serve と同じ引数を渡す。局は一時のフォルダに作って消し、`--out` には書かない）。
+     終了コード 0 と JSON の 1 行（`ok`・`model`・`model_file`・`mj_py_built_at`）で通り。1 なら止めずに報告する。
+     2027-01-01 の 8793 の入れ替えでは、これを確かめず、新しい環境が fever2b の `ckpt/u0000800.pt` を読めなかった（rules_x3 の列の一覧が空の設定から、今の 225 列で作った。直しは `diagnose.model_cfg_of`、テスト `test_rules_x3_load.py`・`test_stream_gen_check.py`）
 3. 配信のサーバーを止める：`.venv-stream/Scripts/python -m mjrl.stream_gen stop --out stream`（`stream/pids.json` に書いた自分のプロセスだけを止める）
 4. 起動し直す：`.venv-stream/Scripts/python -m mjrl.stream_gen serve --run runs/<実験> --out stream --port 8790 --threads 2 --prefill 3`（端末のタブに残らないよう `tools/launch_hidden.py` で起動する、DEV_SETUP §7。launcher の PID を `stream/launch.txt` に記録する）
 5. 確かめる：`/api/status` の `python_env` が `.venv-stream`、`mj_py_built_at` が今作った時刻、`ready` が 0 にならない、`last_error` がない。`/api/next` の牌譜の注釈に、足した欄がある

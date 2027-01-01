@@ -30,7 +30,7 @@ def setup():
     m.layers, m.d_model, m.heads, m.ff, m.cand_hidden = 1, 32, 2, 64, 16
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
     torch.manual_seed(3)
-    model = MjModel(cfg.model, dims_of(probe)).eval()
+    model = MjModel(cfg.model, dims_of(probe), fresh=True).eval()
     return cfg, model, rb.acts_for(probe), probe.policy_layout
 
 

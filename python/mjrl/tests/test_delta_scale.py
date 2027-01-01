@@ -53,7 +53,7 @@ def fever_cfg(scale=20.0):
 def make(cfg, seed=0):
     env = mj_py.VecEnv(rules=cfg.env.rules, num_tables=12, seed=7, overrides=cfg.env.overrides(), **x_env_kw(cfg))
     torch.manual_seed(seed)
-    m = MjModel(cfg.model, dims_of(env))
+    m = MjModel(cfg.model, dims_of(env), fresh=True)
     m.eval()
     return m, env
 

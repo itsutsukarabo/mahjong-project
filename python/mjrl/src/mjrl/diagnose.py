@@ -16,6 +16,7 @@ uv run python -m mjrl.diagnose --run runs/s1a-night1 --models memorial/v0000000-
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import math
 from collections import defaultdict
@@ -69,13 +70,28 @@ def shape_of(hand: np.ndarray, k: int) -> str:
 
 
 def load_any(path: Path, run_cfg, dims: Dims) -> tuple[MjModel, int | None]:
-    return model_from_dict(torch.load(path, map_location="cpu", weights_only=False), run_cfg, dims)
+    return model_from_dict(torch.load(path, map_location="cpu", weights_only=False), run_cfg, dims, source=str(path))
 
 
-def model_from_dict(d: dict, run_cfg, dims: Dims) -> tuple[MjModel, int | None]:
-    """読み込んだチェックポイント・モデルのファイルの中身（d["model"] の重み）からモデルを作る"""
-    mcfg = ModelCfg(**d["model_cfg"]) if "model_cfg" in d else run_cfg.model
-    m = MjModel(mcfg, Dims(**d["dims"]) if "dims" in d else dims)
+def model_cfg_of(d: dict, run_cfg, source: str = "") -> tuple[ModelCfg, str]:
+    """読み込んだ中身 d の重みに合うモデルの設定と、どこから読んだか（エラーの文に出す）。
+    モデルのファイル（models/snap_*.pt）は model_cfg をそのまま使う。model_cfg のないチェックポイント（ckpt/u*.pt）は run_cfg.model を使い、
+    rules_x3 の列の一覧だけは、チェックポイントの中の config（重みと一緒に書いた設定）から取る（CURRICULUM_V2 §16 の 1：保存した一覧の分だけ読む）。
+    run_cfg は runs/<run>/config.json から読むことが多く、その一覧は空のことがある（2027-01-01 まで、モデルが一覧を埋める前に書いていた）"""
+    where = source or "the loaded dict"
+    if "model_cfg" in d:
+        return ModelCfg(**d["model_cfg"]), f"model_cfg of {where}"
+    mcfg = run_cfg.model
+    keys = ((d.get("config") or {}).get("model") or {}).get("rules_x3_keys")
+    if getattr(mcfg, "rules_x3", False) and keys:
+        return dataclasses.replace(mcfg, rules_x3_keys=list(keys)), f"run config with rules_x3_keys from config of {where}"
+    return mcfg, f"run config (no model_cfg or saved rules_x3_keys in {where})"
+
+
+def model_from_dict(d: dict, run_cfg, dims: Dims, source: str = "") -> tuple[MjModel, int | None]:
+    """読み込んだチェックポイント・モデルのファイルの中身（d["model"] の重み）からモデルを作る。source は読んだ道（エラーの文に出す）"""
+    mcfg, where = model_cfg_of(d, run_cfg, source)
+    m = MjModel(mcfg, Dims(**d["dims"]) if "dims" in d else dims, source=where)
     m.load_state_dict(upgrade_state_dict(d["model"]))
     m.eval()
     if m.dims.policy != dims.policy:

@@ -49,7 +49,7 @@ def main() -> None:
     data = collect(a.rows)
     lens = data["events_len"]
     mcfg = ModelCfg(layers=a.layers, d_model=a.d_model, heads=a.heads, ff=a.ff)
-    model = MjModel(mcfg, Dims(policy=data["policy"].shape[1], critic=data["critic"].shape[1], max_events=192)).to(dev)
+    model = MjModel(mcfg, Dims(policy=data["policy"].shape[1], critic=data["critic"].shape[1], max_events=192), fresh=True).to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=1e-4)
     t = {k: torch.from_numpy(v).to(dev) for k, v in data.items()}
     res: dict = {

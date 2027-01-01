@@ -105,7 +105,10 @@ class CkptEncoderLayer(nn.TransformerEncoderLayer):
 
 
 class MjModel(nn.Module):
-    def __init__(self, cfg: ModelCfg, dims: Dims):
+    def __init__(self, cfg: ModelCfg, dims: Dims, *, fresh: bool = False, source: str = ""):
+        """fresh：新しく作るモデル（重みを読まない）。rules_x3 の列の一覧（cfg.rules_x3_keys）が空のとき、今の一覧で作ってよいのは fresh の時だけ。
+        重みを読むためのモデルで一覧が空ならエラーにする（2027-01-01：列が増えた後に、空の一覧から今の列の数で作って重みと合わなくなった）。
+        source はエラーの文に出す、設定を読んだ元（ckpt の道・設定の名前）"""
         super().__init__()
         d = cfg.d_model
         self.dims = dims
@@ -292,7 +295,12 @@ class MjModel(nn.Module):
             from .checkpoint import check_rules_x3
 
             now = list(mj_py.rules_x3_keys())
-            saved = list(cfg.rules_x3_keys) or now
+            saved = list(cfg.rules_x3_keys)
+            if not saved:
+                if not fresh:
+                    raise ValueError(f"rules_x3: the saved column list (model.rules_x3_keys) is empty in {source or 'the given model config'}; "
+                                     "a model that loads weights needs the list saved with them (only a new model may use the current list)")
+                saved = now
             k = check_rules_x3(saved, now)
             # モデルのファイルに残す一覧（新しく作るときは今の一覧。読み込んだときは保存した一覧のまま）
             cfg.rules_x3_keys = saved

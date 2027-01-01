@@ -40,7 +40,7 @@ def make(cfg, policy_dim_delta: int = 0):
     if policy_dim_delta:
         dims = dataclasses.replace(dims, policy=dims.policy + policy_dim_delta)
     torch.manual_seed(0)
-    m = MjModel(cfg.model, dims)
+    m = MjModel(cfg.model, dims, fresh=True)
     with torch.no_grad():
         # 0 で始まる最後の層（候補ごとの項・予測の項）も効くように、全部の重みを少し揺らす
         for p in m.parameters():
@@ -229,7 +229,7 @@ def _fever_model():
     })
     env = mj_py.VecEnv(rules="fever-sanma", num_tables=1, seed=0, threads=1, obs_x=3)
     torch.manual_seed(0)
-    m = MjModel(cfg.model, dims_of(env))
+    m = MjModel(cfg.model, dims_of(env), fresh=True)
     with torch.no_grad():
         for p in m.parameters():
             p.add_(torch.randn_like(p) * 0.05)

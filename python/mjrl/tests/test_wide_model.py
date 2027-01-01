@@ -105,7 +105,7 @@ def test_a_wide_model_plays_on_real_fever_tables_and_reads_fever_x_and_rules_x3(
     assert cfg.model.rules_x3_rules == "fever-sanma"
     dims = M.dims_of(env)
     torch.manual_seed(0)
-    model = M.MjModel(cfg.model, dims).eval()
+    model = M.MjModel(cfg.model, dims, fresh=True).eval()
     assert model.wide and model.num_tiles == 44 and model.x_fever is not None and model.x_rules is not None
     assert cfg.model.rules_x3_keys == list(mj_py.rules_x3_keys())
     b = env.observe()
@@ -138,11 +138,11 @@ def test_rules_x3_columns_are_checked_when_a_model_is_loaded():
     cfg.model.rules_x3_keys = list(mj_py.rules_x3_keys())[:-1] + ["something_else"]
     env = _env(2)
     with pytest.raises(ValueError, match="rules_x3: column"):
-        M.MjModel(cfg.model, M.dims_of(env))
+        M.MjModel(cfg.model, M.dims_of(env), fresh=True)
     # 保存した一覧が今の一覧の始まりなら、その列の数だけ読む
     cfg2 = _cfg(rules_x3=True)
     cfg2.model.rules_x3_keys = list(mj_py.rules_x3_keys())[:200]
-    m = M.MjModel(cfg2.model, M.dims_of(env))
+    m = M.MjModel(cfg2.model, M.dims_of(env), fresh=True)
     assert m.rules_x3_vec.shape == (200,)
 
 
@@ -151,11 +151,11 @@ def test_a_narrow_model_is_unchanged_by_the_wide_wiring():
     env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=2, seed=1, threads=1, obs_x=3)
     cfg = _cfg()
     cfg.env.rules = "tenhou-sanma"
-    model = M.MjModel(cfg.model, M.dims_of(env)).eval()
+    model = M.MjModel(cfg.model, M.dims_of(env), fresh=True).eval()
     assert not model.wide and model.num_tiles == 37 and model.x_fever is None and model.x_rules is None
     assert model.field_emb[2].num_embeddings == M.FIELD_SIZES[2]
     with pytest.raises(ValueError, match="wide table"):
-        M.MjModel(_cfg(fever_x=True).model, M.dims_of(env))
+        M.MjModel(_cfg(fever_x=True).model, M.dims_of(env), fresh=True)
 
 
 def test_a_wide_model_file_keeps_the_rules_x3_columns_and_loads_back(tmp_path):
@@ -164,7 +164,7 @@ def test_a_wide_model_file_keeps_the_rules_x3_columns_and_loads_back(tmp_path):
     cfg = _cfg(fever_x=True, rules_x3=True)
     env = _env(2)
     torch.manual_seed(1)
-    m = M.MjModel(cfg.model, M.dims_of(env))
+    m = M.MjModel(cfg.model, M.dims_of(env), fresh=True)
     f = model_file(m, cfg, 0)
     assert f["model_cfg"]["rules_x3_keys"] == list(mj_py.rules_x3_keys())
     assert f["model_cfg"]["rules_x3_rules"] == "fever-sanma"

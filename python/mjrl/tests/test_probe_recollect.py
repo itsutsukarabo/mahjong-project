@@ -29,7 +29,7 @@ def setup():
     m.layers, m.d_model, m.heads, m.ff, m.cand_hidden = 1, 32, 2, 64, 16
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
     torch.manual_seed(3)
-    model = MjModel(cfg.model, dims_of(probe)).eval()
+    model = MjModel(cfg.model, dims_of(probe), fresh=True).eval()
     acts = rb.acts_for(probe)
     states, br = rp.collect_branch(model, cfg, GAMES, SEED, acts, probe.policy_layout, 6, REPS, torch.device("cpu"), 8192, lambda s: None, 256,
                                    group="dama_yaku")
@@ -139,7 +139,7 @@ def test_counts_and_hits():
     m.layers, m.d_model, m.heads, m.ff, m.cand_hidden = 1, 32, 2, 64, 16
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
     torch.manual_seed(3)
-    model = MjModel(cfg.model, dims_of(probe)).eval()
+    model = MjModel(cfg.model, dims_of(probe), fresh=True).eval()
     acts = rb.acts_for(probe)
     _, br = rp.collect_branch(model, cfg, 60, SEED, acts, probe.policy_layout, 2, REPS, torch.device("cpu"), 8192, lambda s: None, 256, group="dama_yaku")
     c = br["counts"]

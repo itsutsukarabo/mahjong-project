@@ -66,7 +66,7 @@ def main() -> None:
     s = torch.load(a.ckpt, map_location="cpu", weights_only=False)
     cfg = from_dict(s["config"])
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
-    m = MjModel(cfg.model, dims_of(probe))
+    m = MjModel(cfg.model, dims_of(probe), source=f"config of {a.ckpt}")
     names = [k for k, _ in m.named_parameters()]
     info = zero_delta_cols(s, names, int(cfg.model.predict_players))
     out.parent.mkdir(parents=True, exist_ok=True)
