@@ -261,6 +261,21 @@
 - 答えを待つ間：T5 は作業の木に置いたまま（学習の NOT_OBSERVED の了解も待っている）。Q-22 の check.sh の直しは先に送る
 - 状態：答えた（オーナー 2027-01-01 20:55：a を少し形を変えて）。対戦の tiles_edit.rs のテストの直しはフィーバーが T5 の commit で入れる（対戦は game.log 19:31 で了解済み）。例の効果を決め打ちにせず、(1) EFFECTS の中で made が偽の効果を番号の小さい順に 1 つ選び、その効果の編集が「invalid rules: tiles.set: effect <番号> is not supported yet」で断られることを確かめる、(2) made が偽の効果がもうない時は (1) を行わない（そのことをテストの中に 1 行書く）、(3) 表の外の番号（99）の編集が unknown effect の断り（`effect 99 is not known`）で断られることも確かめる。直した後、今の main（効果 3 が made でない形）と T5 の形（効果 3 が made）の両方で通ることを確かめる。main に入ったら game.log に kind=merged で書く。T5 は学習の NOT_OBSERVED の了解（learn.log 2027-01-01 18:49）の後に送り、T4e-ii はその後に分けて送る
 
+### Q-フィーバー-25：T4e-ii で北抜き × tiles.set の断りを外すと落ちる対戦のテスト 3 か所と、RELATIONS の 2 行を、フィーバーが T4e-ii の commit で直してよいか（2027-01-01 23:02 JST）
+- 項目：T4e-ii（CUSTOM_TILES_PLAN §5.5 の 3 の表、オーナー 2027-01-01 11:50 の分け方）。validate の「tiles.set: kita.mode is not supported with tiles.set yet」を外し、効果 4・5 を made にし、新しい断り「tiles.set: kita.mode = nukidora needs a tile with effect 4 or 5」「tiles.set: effect 4 or 5 needs kita.mode = nukidora」と、`kita.tiles`・`kita.dora_per_kita` の S1 の断り（must be its plain value with tiles.set）を足す。mj-core・mj-log の私のテストは直して通った（新しい t4_tile_set は直す前の main で落ちることを確かめた）
+- 前提が崩れた所：対戦の持ち物の次の所が落ちる（手元で試しに直し、mj-wasm の全部のテストが通ることを確かめた。commit はしていない）
+  1. `crates/mj-wasm/src/rules_edit.rs` の RELATIONS：新しい断り 2 つの行（R27、NotReachable。validate の順に合わせ、「{key} is not supported with tiles.set yet」の行の前）
+  2. `crates/mj-wasm/src/tiles_edit.rs:701`（Q-フィーバー-24 の答えの形）：made が偽の効果として効果 6（自動ツモ、上限 0）が選ばれ、値 1 が範囲の断りも出す。値を `i.max.min(1)` にする（T6 の後も同じ形で通る）
+  3. 同 `:730`：天鳳三麻の断りの理由が「kita.mode = nukidora needs a tile with effect 4 or 5」に変わる（元の manzu の断りはそのまま）。待つ言葉と注を替える
+  4. 同 `:827`：天鳳三麻で「使う」の断りが「tiles.manzu cannot be changed in tenhou-sanma (fixed)」に変わる。萬子の欄が詳細設定で固定なので、画面から牌の設定を使えないのは今と同じ（断られることは変わらず、理由だけ変わる）
+- 問い：1〜4 をフィーバーが T4e-ii の commit で入れてよいか
+- 案：
+  - a：フィーバーが T4e-ii の同じ commit で入れる（対戦の了解を game.log で取る）。main に入ったら game.log に kind=merged
+  - b：対戦が直す（T4e-ii の push は対戦の直しが main に入ってから。ただし直しは断りを外した後でないと通らないので、同じ commit でないと一度赤になる）
+- すすめ：a。テストの意味（断る時は理由を出す）は変わらず、理由の言葉と例だけが替わる
+- 答えを待つ間：T4e-ii は作業の木に置いたまま（送らない）。次の列の test_push_queue の揺れの調べ（私の持ち物）に進む
+- 状態：答えた（オーナー 2027-01-01 23:15：直してよい。T4・T5 と同じ形）。フィーバーが T4e-ii の同じ commit で、rules_edit.rs の RELATIONS に 2 行、tiles_edit.rs のテスト 3 か所（701 の値を min(1, 上限) にする直しを含む）を直す。条件：(1) 対戦の了解を待ってから送る（fever.log 23:03 で了解済み）、(2) 送る前に対戦の game.rs の直し（bb9e3ecb、037741c3 の回）が main にあることを確かめる、(3) 手元で mj-wasm の全部のテストと mj-core・mj-log のテスト、速さの線（4 つのベンチ）を回す。web は push.sh の検査に任せる、(4) main に入ったら game.log に kind=merged で直した対戦の所と新しい断り 4 つの言葉、stream.log に三麻・北抜きの見本の牌譜が作れるようになったことを書く。slow-recorder の push.sh の記録の行の直しは案のとおりで、T4e-ii と分けて送る（送る前に all.log に kind=changed）
+
 ## 対戦
 
 ### Q-対戦-8：tiles.set（牌の設定の新しい形の卓）を詳細設定のカタログに出す形と、RELATIONS の tiles.set の 9 行の作り直し方（2026-12-31 16:10 JST）
