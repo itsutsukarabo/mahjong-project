@@ -91,9 +91,10 @@ async function onlineTable(page: Page, rules: string, w: number, h: number, view
 
 /**
  * 開く前と後の写し（画面の px）を、ページの中で比べる（大きな配列をページの外へ出さない：出すと頁が止まり、友人戦の線の確かめが切れる）。
- * lit：開く前、パネルの下にある明るい画素（明るさ 55 以上。測りと同じ物差し）。moved：パネルの外で、開く前と後で違う画素
+ * lit：開く前、パネルの下にある明るい画素（明るさ 55 以上。測りと同じ物差し）。moved：パネルの外で、開く前と後で違う画素。
+ * at：違った画素の初めの 5 つ（場所・前と後の色・その場所の一番上の要素。落ちた時に元を探すため：CI の 1280×720 で 1 画素だけ違った）
  */
-function comparePixels(page: Page, before: Buffer, after: Buffer, r: R): Promise<{ lit: number; moved: number; size: [number, number] }> {
+function comparePixels(page: Page, before: Buffer, after: Buffer, r: R): Promise<{ lit: number; moved: number; size: [number, number]; at: string[] }> {
   return page.evaluate(async ({ a, b, r }) => {
     const read = async (b64: string) => {
       const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
@@ -106,16 +107,37 @@ function comparePixels(page: Page, before: Buffer, after: Buffer, r: R): Promise
     const [x0, y0, x1, y1] = [Math.floor(r.x), Math.floor(r.y), Math.ceil(r.x + r.w), Math.ceil(r.y + r.h)];
     let lit = 0;
     let moved = 0;
+    const at: string[] = [];
     for (let y = 0; y < p.h; y++) {
       for (let x = 0; x < p.w; x++) {
         const i = (y * p.w + x) * 4;
         if (x >= x0 && x < x1 && y >= y0 && y < y1) {
           if (0.2126 * p.d[i]! + 0.7152 * p.d[i + 1]! + 0.0722 * p.d[i + 2]! >= 55) lit++;
-        } else if (p.d[i] !== q.d[i] || p.d[i + 1] !== q.d[i + 1] || p.d[i + 2] !== q.d[i + 2]) moved++;
+        } else if (p.d[i] !== q.d[i] || p.d[i + 1] !== q.d[i + 1] || p.d[i + 2] !== q.d[i + 2]) {
+          moved++;
+          if (at.length < 5) {
+            const e = document.elementFromPoint(x + 0.5, y + 0.5);
+            const name = e ? `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ""}${typeof e.className === "string" && e.className ? `.${e.className.split(" ").join(".")}` : ""}` : "-";
+            at.push(`(${x},${y}) ${p.d[i]},${p.d[i + 1]},${p.d[i + 2]}→${q.d[i]},${q.d[i + 1]},${q.d[i + 2]} ${name}`);
+          }
+        }
       }
     }
-    return { lit, moved, size: [q.w, q.h] as [number, number] };
+    return { lit, moved, size: [q.w, q.h] as [number, number], at };
   }, { a: before.toString("base64"), b: after.toString("base64"), r });
+}
+
+/** 落ち着いた写し：続けて撮った 2 枚が同じになるまで撮り直す（上限 20 回）。CI の遅い時、大きさを変えた後の描き直しが 200 ms の後にも
+ * 続いていると、開く前と後の写しの間に来てパネルの外が 1 画素変わった（CI 53091822758・53100460319・53128787773、どれも fever-sanma の 2D・1280×720）［推測］ */
+async function stableShot(page: Page): Promise<Buffer> {
+  let a = await page.screenshot();
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(100);
+    const b = await page.screenshot();
+    if (a.equals(b)) return b;
+    a = b;
+  }
+  return a;
 }
 
 /** 画面の部品の矩形（画面の px）：手牌・選択肢のボタン・持ち時間・右上の並び・自動の設定・対局の形・卓の DOM の葉（席の札・他家の帯の牌・河・中央の板。3D の canvas を除く） */
@@ -164,7 +186,7 @@ for (const rules of ["tenhou-sanma", "tenhou-yonma", "fever-sanma"]) {
         // 置き直し（resize の 60 ms の後）を待つ
         await expect.poll(() => page.evaluate(() => Math.round(window.__game.scale() * 1e4))).toBe(Math.round(Math.min(w / 1920, h / 1080) * 1e4));
         await page.waitForTimeout(200);
-        const before = await page.screenshot();
+        const before = await stableShot(page);
         await page.evaluate(() => document.getElementById("rulesBtn")!.click());
         await expect(page.locator("#rulesPanel")).toBeVisible();
         const p = (await page.evaluate(() => window.__game.rulesPanel()))!;
@@ -179,10 +201,10 @@ for (const rules of ["tenhou-sanma", "tenhou-yonma", "fever-sanma"]) {
           expect(parts.some((q) => q.id.startsWith("button:")), at).toBe(true);
           expect(parts.filter((q) => hit(panel, q)).map((q) => q.id), `${at}: parts under the panel`).toEqual([]);
           // 画素：開く前、パネルの下は卓の外の暗い色だけ。開く前と後の違いはパネルの中だけ
-          const { lit, moved, size } = await comparePixels(page, before, await page.screenshot(), panel);
+          const { lit, moved, size, at: where } = await comparePixels(page, before, await stableShot(page), panel);
           expect(size).toEqual([w, h]);
           expect(lit, `${at}: lit pixels of the table under the panel`).toBe(0);
-          expect(moved, `${at}: pixels changed outside the panel`).toBe(0);
+          expect(moved, `${at}: pixels changed outside the panel: ${where.join(" / ")}`).toBe(0);
         }
         await page.evaluate(() => document.getElementById("rulesBtn")!.click());
         await expect(page.locator("#rulesPanel")).toBeHidden();
