@@ -2,7 +2,7 @@
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import type { GameAuto } from "./auto";
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
-import type { BasicForm, CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesEdited, RulesRead, RulesShape, RulesSpec, RulesView, SelfplayResult, TileOp, TileSetRow, TilesCsvRead, TimingSummary, VerifyReport } from "./game-protocol";
+import type { BasicForm, CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesEdited, RulesRead, RulesShape, RulesSpec, RulesView, SelfplayResult, TileOp, TileSetRow, TilesCsvRead, TilesView, TimingSummary, VerifyReport } from "./game-protocol";
 import type { WinAt } from "./win-wait";
 
 /** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
@@ -125,6 +125,14 @@ export class GameClient {
     const p = this.once("rules_edited", (m) => m.id === id);
     this.send({ op: "tiles_edit", base, edits, tileOp, id });
     return (await p).result;
+  }
+
+  /** 今の牌の表（詳細設定のない基本でも。対局中のパネルの「この対局の牌」：GAME_TILES_UI §4） */
+  async tilesView(base: GameRules, edits: Record<string, unknown>): Promise<TilesView> {
+    const id = ++this.modelsAsked;
+    const p = this.once("tiles_view", (m) => m.id === id);
+    this.send({ op: "tiles_view", base, edits, id });
+    return (await p).view;
   }
 
   /** 牌の設定の行を CSV の文字列に（BOM なし・CRLF：GAME_TILES_UI §2） */

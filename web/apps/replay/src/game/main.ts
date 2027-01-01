@@ -18,12 +18,12 @@ import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCa
 import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import { CSV_BAD_CODE, csvFile, decodeCsv, tilesSection } from "./tiles-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
+import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, tilesNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween, endChips } from "@mj/table-model";
 import type { GameAuto } from "@mj/engine/auto";
 import { placeOverlays, type Rect, screenFit } from "@mj/table-overlay";
 import { actionRects, fitScreen, gameRows, minFontPx, overPickedRect, placeAtRect, screenName, topButtons, useView3d, windowSize } from "./layout";
-import { changedItems, type PanelBox, panelBox, panelShort, renderRulesPanel } from "./rules-panel";
+import { changedItems, type PanelBox, panelBox, panelShort, renderRulesPanel, tilesPanelSection } from "./rules-panel";
 import { plainTabKey, tabKey } from "@mj/engine/stats-key";
 import { type GL3D, type Screen3D, mountGL, render3D, rows3d } from "@mj/render-3d";
 import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
@@ -477,9 +477,13 @@ async function fillPanel(): Promise<void> {
   if (key === panelFor) return;
   const body = $("rulesPanelBody");
   $("rulesPanelNote").textContent = "";
+  // この対局の牌（GAME_TILES_UI §4、G3）：詳細設定のない基本（フィーバー三麻）でも出す
+  const tiles = await client.tilesView(base, edits).catch(() => null);
+  if (!config || JSON.stringify([baseOf(config.rules), edits]) !== key) return;
+  const tilesSec = tiles ? tilesPanelSection(tiles.table_rows, tilesNow()) : null;
   if (!formOf(base)?.edit) {
     $("rulesPanelBase").textContent = `${RULES_JA[base]}（詳細設定はありません）`;
-    body.replaceChildren();
+    body.replaceChildren(...(tilesSec ? [tilesSec] : []));
     $("rulesPanelExport").hidden = true;
     panelFor = key;
     return;
@@ -488,6 +492,8 @@ async function fillPanel(): Promise<void> {
   if (!now.view || !config || JSON.stringify([baseOf(config.rules), edits]) !== key) return;
   $("rulesPanelBase").textContent = now.view.title;
   renderRulesPanel(body, now.view, preset.view);
+  // 「基本から変えた項目」の下に置く
+  if (tilesSec) body.querySelector(":scope > .rp-changed")?.after(tilesSec);
   $("rulesPanelExport").hidden = false;
   panelFor = key;
 }

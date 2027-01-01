@@ -494,7 +494,8 @@ pub fn tiles_csv_read(text: &str) -> String {
 }
 
 /// 牌の表の合計（GAME_TILES_UI §1.2）：基本 `base` に `edits` を重ねたルールの牌山の合計と種類ごとの合計（mj-core の `TileTable`）。
-/// 牌の設定を使っているか（`using`）と、その行（`rows`、使っていなければ null）も
+/// 牌の設定を使っているか（`using`）と、その行（`rows`、使っていなければ null）、この対局の牌の行（`table_rows`：使っていない卓は
+/// 今の牌のキーを mj-core の `tile_set_rows_of` で直したもの。G3）も
 #[wasm_bindgen]
 pub fn tiles_view(base: &str, edits: &str) -> Result<String, JsError> {
     use serde_json::json;
@@ -508,6 +509,8 @@ pub fn tiles_view(base: &str, edits: &str) -> Result<String, JsError> {
     Ok(json!({
         "using": using,
         "rows": if using { tiles_edit::rows_json(&r.tiles.set) } else { serde_json::Value::Null },
+        // この対局の牌（対局中のパネルの「この対局の牌」、G3）：牌の設定の行か、今の牌のキーを mj-core の tile_set_rows_of で直した行
+        "table_rows": tiles_edit::rows_json(&mj_core::rules::tile_set_rows_of(&r).rows),
         "totals": tiles_edit::totals_json(&table),
     })
     .to_string())

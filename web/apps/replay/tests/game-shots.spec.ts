@@ -116,3 +116,15 @@ test("screenshot @game-shot: the tile settings group in use (tenhou-yonma, GAME_
   await settle(page, "rulesEdit");
   await shoot(page, info, "game-tiles-group-tenhou-yonma");
 });
+
+test("screenshot @game-shot: the rules panel with the tiles of this game (tenhou-yonma, GAME_TILES_UI §4)", async ({ page }, info) => {
+  // 今の牌のキーから作った行（赤 5 の 3 つ）。色の絵（金など）は共通の一枚絵がまだ tiles.set の卓の色を持たないので、写しに入れない
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  await page.goto("/game.html?seed=0x7&seat=0&botdelay=0&anim=0&winanim=0&hideseed=1&time=none&autostart=1&rules=tenhou-yonma");
+  await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
+  await page.locator("#rulesBtn").click();
+  await expect(page.locator("#rulesPanelBody > section[data-group=tiles] .tile-effects-row")).toHaveCount(3);
+  await settle(page, "table");
+  await shoot(page, info, "game-panel-tiles-tenhou-yonma");
+});

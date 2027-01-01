@@ -1,6 +1,8 @@
 // 対局中のルールのパネル（GAME_UI §9.27、GAME_RULES_EDIT §8 の S1-g、オーナー 2026-12-30）：場所と幅を決める式と、中身を描く所。
 // 中身はエンジン（mj-wasm の rules_edit_view）が決めたまま。ここにルールの決まりを書かない（CLAUDE.md 原則 1）
-import type { RuleItem, RulesView } from "@mj/engine/game-protocol";
+import type { RuleItem, RulesView, TileSetRow } from "@mj/engine/game-protocol";
+import { type TileRenderer, tileEffectsEl } from "@mj/render-2d";
+import { type LogRules, tileSetOf } from "@mj/table-model";
 import type { Rect } from "@mj/table-overlay";
 import { shortText, valueText } from "./rules-edit-ui";
 
@@ -125,3 +127,19 @@ export function renderRulesPanel(box: HTMLElement, view: RulesView, preset: Rule
       }),
   );
 }
+
+/**
+ * まとまり「この対局の牌」（GAME_TILES_UI §4、G3）：色か効果のある牌の行。1 行の描き方は共通の部品（render-2d の tileEffectsEl、
+ * 牌譜の再生と同じ）で、ここは置き場と見出しだけ。行はエンジンが返したもの（tiles_view の table_rows）。効果のある行がなければ null
+ */
+export function tilesPanelSection(rows: readonly TileSetRow[], tiles: TileRenderer): HTMLElement | null {
+  const list = tileEffectsEl(tileSetOf({ tiles: { set: rows } } as unknown as LogRules).rows, tiles);
+  if (!list) return null;
+  const sec = document.createElement("section");
+  sec.dataset.group = "tiles";
+  // 一枚絵の描き方は、見せる幅の CSS の変数が要る（卓の牌と同じ：render-2d の table.ts）。パネルの牌は幅 26px
+  for (const [k, v] of Object.entries(tiles.vars?.(26) ?? {})) sec.style.setProperty(k, v);
+  sec.append(Object.assign(document.createElement("h3"), { textContent: "この対局の牌" }), list);
+  return sec;
+}
+

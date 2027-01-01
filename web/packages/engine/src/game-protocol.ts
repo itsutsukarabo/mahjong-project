@@ -154,6 +154,8 @@ export interface TilesView {
   using: boolean;
   rows: TileSetRow[] | null;
   totals: { tiles: number; kinds: { tile: string; count: number }[] };
+  /** この対局の牌の行（牌の設定の行か、今の牌のキーを mj-core の tile_set_rows_of で直した行。対局中のパネルの「この対局の牌」：G3） */
+  table_rows: TileSetRow[];
 }
 /** 牌の設定のまとまりの 1 つの変更（mj-wasm の tiles_edit の op：GAME_TILES_UI §1.3） */
 export type TileOp =
@@ -220,6 +222,8 @@ export type GameRequest =
   | { op: "rules_edit"; base: GameRules; edits: Record<string, unknown>; key: string; value: unknown; id: number }
   /** 牌の設定のまとまりの 1 つの変更（tiles_edit。答えは rules_edited） */
   | { op: "tiles_edit"; base: GameRules; edits: Record<string, unknown>; tileOp: TileOp; id: number }
+  /** 今の牌の表（tiles_view。詳細設定のない基本でも：対局中のパネル） */
+  | { op: "tiles_view"; base: GameRules; edits: Record<string, unknown>; id: number }
   /** 牌の設定の行を CSV に（tiles_csv_write。BOM は画面が付ける） */
   | { op: "tiles_csv_out"; rows: TileSetRow[]; id: number }
   /** CSV を読む（tiles_csv_read） */
@@ -389,6 +393,7 @@ export type GameMessage =
   /** view：詳細設定の窓（フィーバー三麻は null）。full：全部の値（table.length・time など） */
   | { type: "rules_view"; view: RulesView | null; full: Record<string, Record<string, unknown>>; id: number }
   | { type: "rules_edited"; result: RulesEdited; id: number }
+  | { type: "tiles_view"; view: TilesView; id: number }
   | { type: "tiles_csv"; text: string; id: number }
   | { type: "tiles_csv_read"; result: TilesCsvRead; id: number }
   | { type: "rules_string"; text: string; id: number }

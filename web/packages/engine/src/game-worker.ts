@@ -3,8 +3,8 @@
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
 import { SeatAutos } from "./auto";
-import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_edit, rules_edit_basic, rules_edit_view, rules_full, rules_shape, rules_string_json, rules_string_read, tiles_csv_read, tiles_csv_write, tiles_edit } from "../pkg/mj_wasm.js";
-import { type BasicForm, type GameConfig, type GameMessage, type GameRequest, type GameUpdate, type HumanReply, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesView, type SelfplayResult, type TilesCsvRead, type TimeSetting, type TimingLine, type VerifyReport, rulesArg } from "./game-protocol";
+import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_edit, rules_edit_basic, rules_edit_view, rules_full, rules_shape, rules_string_json, rules_string_read, tiles_csv_read, tiles_csv_write, tiles_edit, tiles_view } from "../pkg/mj_wasm.js";
+import { type BasicForm, type GameConfig, type GameMessage, type GameRequest, type GameUpdate, type HumanReply, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesView, type SelfplayResult, type TilesCsvRead, type TilesView, type TimeSetting, type TimingLine, type VerifyReport, rulesArg } from "./game-protocol";
 import { packRules, unpackRules } from "./rules-string";
 import { asHuman, chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
@@ -391,6 +391,9 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         break;
       case "tiles_edit":
         post({ type: "rules_edited", result: JSON.parse(tiles_edit(req.base, JSON.stringify(req.edits), JSON.stringify(req.tileOp))) as RulesEdited, id: req.id });
+        break;
+      case "tiles_view":
+        post({ type: "tiles_view", view: JSON.parse(tiles_view(req.base, JSON.stringify(req.edits))) as TilesView, id: req.id });
         break;
       case "tiles_csv_out":
         post({ type: "tiles_csv", text: tiles_csv_write(JSON.stringify(req.rows)), id: req.id });

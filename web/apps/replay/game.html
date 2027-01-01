@@ -236,6 +236,13 @@
       #rulesPanelBody .rp-long { margin-top: 2px; color: #c9d4e2; font-size: 13px; overflow-wrap: anywhere; }
       #rulesPanelBody .rp-item[data-inactive] { opacity: .6; }
       #rulesPanelBody .rp-none { margin: 2px 0; color: #9fb0c3; }
+      /* この対局の牌（GAME_TILES_UI §4）：共通の部品 tile-effects の 1 行を、パネルの幅で折り返す */
+      #rulesPanelBody .tile-effects-head { display: none; }
+      #rulesPanelBody .tile-effects-row { display: grid; grid-template-columns: 26px auto auto; column-gap: 6px; align-items: center; padding: 3px 0; border-bottom: 1px solid #26354a; }
+      #rulesPanelBody .tile-effects-pic { grid-row: span 2; width: 26px; }
+      #rulesPanelBody .tile-effects-pic > * { display: block; width: 26px; height: auto; aspect-ratio: 60 / 80; } /* 牌の絵の縦横（render-2d の ART_W・ART_H） */
+      #rulesPanelBody .tile-effects-count { color: #9fb0c3; }
+      #rulesPanelBody .tile-effects-list { grid-column: 2 / 4; overflow-wrap: anywhere; }
       #rulesPanel .rp-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       #rulesPanelNote { color: #9fb0c3; }
       /* 画面には出さず、読み上げとテストが読む文（局の名前は中央の板に出ている） */

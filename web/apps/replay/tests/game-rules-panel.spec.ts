@@ -261,14 +261,50 @@ test("the values are the short words of the table (12 characters or fewer); the 
   await expect(body.locator('.rp-item[data-key="points.starting"] .rp-value').first()).not.toHaveAttribute("data-long");
 });
 
-test("fever-sanma: one line only", async ({ page }) => {
+test("fever-sanma: one line for the rules, and the tiles of this game (G3)", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/game.html?seed=0x7&seat=0&botdelay=0&anim=0&winanim=0&hideseed=1&rules=fever-sanma&autostart=1");
   await expect.poll(() => page.evaluate(() => window.__game.lines().length > 0), { timeout: hang(30_000) }).toBe(true);
   await page.locator("#rulesBtn").click();
   await expect(page.locator("#rulesPanelBase")).toHaveText("フィーバー三麻（詳細設定はありません）");
-  await expect(page.locator("#rulesPanelBody")).toBeEmpty();
+  // 項目の一覧はなく、この対局の牌のまとまりだけ（詳細設定のない基本でも、今の牌のキーからエンジンが作った行：GAME_TILES_UI §4）
+  await expect(page.locator("#rulesPanelBody > section")).toHaveCount(1);
+  await expect(page.locator("#rulesPanelBody > section[data-group=tiles] > h3")).toHaveText("この対局の牌");
+  expect(await page.locator("#rulesPanelBody .tile-effects-row").count()).toBeGreaterThan(0);
+  await expect(page.locator("#rulesPanelBody .rp-item")).toHaveCount(0);
   await expect(page.locator("#rulesPanelExport")).toBeHidden();
+});
+
+test("the tiles of this game (GAME_TILES_UI §4, G3): under the changed items, only the tiles with effects, from the engine; a game with tile settings shows its rows", async ({ page }) => {
+  await solo(page, 1920, 1080);
+  await page.locator("#rulesBtn").click();
+  const sec = page.locator("#rulesPanelBody > section[data-group=tiles]");
+  await expect(sec.locator("h3")).toHaveText("この対局の牌");
+  // 「基本から変えた項目」のすぐ下
+  expect(await sec.evaluate((e) => e.previousElementSibling?.getAttribute("data-group"))).toBe("changed");
+  // 天鳳四麻の今の牌のキーから：赤 5 の 3 種類（効果のない黒の牌は出さない）
+  await expect.poll(() => sec.locator(".tile-effects-row").evaluateAll((rs) => rs.map((r) => [...r.querySelectorAll(".tile-effects-name, .tile-effects-count, .tile-effects-list")].map((e) => e.textContent)))).toEqual([
+    ["赤5萬", "1 枚", "ドラ ＋1"],
+    ["赤5筒", "1 枚", "ドラ ＋1"],
+    ["赤5索", "1 枚", "ドラ ＋1"],
+  ]);
+  // 牌の絵（共通の部品に渡した今の牌の描き方）
+  await expect(sec.locator(".tile-effects-pic").first().locator(":scope > *")).toHaveCount(1);
+  expect(await page.locator("#rulesPanelBody input, #rulesPanelBody select, #rulesPanelBody button").count()).toBe(0);
+});
+
+test("the tiles of this game with tile settings (tiles.set): the gold 5p with dora 2 is its own row", async ({ page }) => {
+  const kinds = [..."mps"].flatMap((x) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${x}`)).concat(["E", "S", "W", "N", "P", "F", "C"]);
+  const set = kinds.map((t) => ({ tile: t, color: "plain", count: t === "5p" ? 3 : 4, effects: [] as number[][] }));
+  set.splice(kinds.indexOf("5p") + 1, 0, { tile: "5p", color: "gold", count: 1, effects: [[1, 2]] });
+  const edits = { "tiles.red_fives.m": 0, "tiles.red_fives.p": 0, "tiles.red_fives.s": 0, "tiles.set": set };
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.addInitScript((e) => localStorage.setItem("game.ruleEdits", JSON.stringify({ base: "tenhou-yonma", edits: e })), edits);
+  await page.goto("/game.html?seed=0x7&seat=0&botdelay=0&anim=0&winanim=0&hideseed=1&time=none&autostart=1&rules=tenhou-yonma");
+  await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
+  await page.locator("#rulesBtn").click();
+  const sec = page.locator("#rulesPanelBody > section[data-group=tiles]");
+  await expect.poll(() => sec.locator(".tile-effects-row").evaluateAll((rs) => rs.map((r) => [...r.querySelectorAll(".tile-effects-name, .tile-effects-count, .tile-effects-list")].map((e) => e.textContent)))).toEqual([["金5筒", "1 枚", "ドラ ＋2"]]);
 });
 
 test("a window under 200 px of room: the panel goes over the table and the game pauses until it closes (by the button or Esc)", async ({ page }) => {
