@@ -112,7 +112,15 @@ test("screenshot @game-shot: the tile settings group in use (tenhou-yonma, GAME_
   await page.locator('#tilesGroup .tileRow[data-tile="5p"][data-color="red"] .chip input').fill("2");
   await page.locator('#tilesGroup .tileRow[data-tile="5p"][data-color="red"] .chip input').dispatchEvent("change");
   await expect(page.locator('#tilesGroup .tileRow[data-tile="5p"][data-color="red"] .chip')).toHaveAttribute("title", "ドラ ＋2");
-  await page.locator('#tilesGroup .tileRow[data-tile="4p"][data-color="plain"]').evaluate((e) => e.scrollIntoView({ block: "start" }));
+  // 窓は変えるたびに描き直す（前の変更の後の描き直しが遅れて来ることもある）ので、4p の行が窓の上に来て止まったのを見てから撮る
+  // （前は描き直しとスクロールの順で、撮るたびに位置が違った：CI 53076134275 で 23528 画素の違い）
+  const top = page.locator('#tilesGroup .tileRow[data-tile="4p"][data-color="plain"]');
+  await expect(async () => {
+    await top.evaluate((e) => e.scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(300);
+    const d = await top.evaluate((e) => e.getBoundingClientRect().top - document.getElementById("rulesGroups")!.getBoundingClientRect().top);
+    expect(Math.abs(d)).toBeLessThan(1);
+  }).toPass();
   await settle(page, "rulesEdit");
   await shoot(page, info, "game-tiles-group-tenhou-yonma");
 });
