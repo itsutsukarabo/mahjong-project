@@ -265,6 +265,9 @@ export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[
   const root = document.documentElement;
   for (const [k, v] of Object.entries(varsOf(top))) root.style.setProperty(k, v);
   const pos = (i: number) => `${((i % cols) / (cols - 1)) * 100}% ${(Math.floor(i / cols) / Math.max(1, rows - 1)) * 100}%`;
+  // マスごとの絵のファイルの名前（loadTileSet が読むのと同じ引き方：色の牌は colors の表、ほかは今の表）。牌の要素の data-face に書き、
+  // テストが牌譜の表記から index.json で引いたものと突き合わせる（REPLAY_TILES_UI §6.2、R-5）。裏（?）には付けない
+  const faces = new Map(tiles.map((t) => [t, tileFace(t, { colors: colored.has(t) })?.file]));
   return {
     set: id,
     levels,
@@ -281,6 +284,8 @@ export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[
       if (o.sideways) e.classList.add("tile-sideways");
       if (o.dim) e.classList.add("tile-dim");
       e.dataset.tile = tile;
+      const face = faces.get(known);
+      if (face) e.dataset.face = face;
       if (o.key) e.dataset.key = o.key;
       e.style.backgroundPosition = pos(index.get(known)!);
       // 段の数が CSS の決め打ち（style.ts の .tile-a：4 段）と違うとき（フィーバーの牌を足した一枚絵）だけ、大きさを牌ごとに書く

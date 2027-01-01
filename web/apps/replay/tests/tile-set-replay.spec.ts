@@ -10,6 +10,19 @@ import { type Page, expect, test } from "@playwright/test";
 const here = dirname(fileURLToPath(import.meta.url));
 const SAMPLE = readFileSync(join(here, "tile-set", "tenhou-yonma-set.mjlog.jsonl"), "utf8");
 const KITA = readFileSync(join(here, "tile-set", "tenhou-yonma-kita-set.mjlog.jsonl"), "utf8");
+// 牌譜の表記 → 絵のファイルの名前（REPLAY_TILES_UI §2.1 の表）。色の牌は render-2d の index.json の tiles[種類][色] を読むだけ（手で写さない）。
+// 黒の牌は種類の名前のまま（FluffyStuff の名前）
+const INDEX = JSON.parse(readFileSync(join(here, "..", "..", "..", "packages", "render-2d", "assets", "tiles", "colors", "index.json"), "utf8")) as { tiles: Record<string, Record<string, string>> };
+const KIND: Record<string, string> = { E: "Ton", S: "Nan", W: "Shaa", N: "Pei", P: "Haku", F: "Hatsu", C: "Chun" };
+const COLOR: Record<string, string> = { r: "red", v: "silver", g: "gold", n: "rainbow" };
+function faceOf(tile: string): string | undefined {
+  const m = /^(?:([1-9])([mps])|([ESWNPFC]))([rvgn]?)$/.exec(tile);
+  if (!m) return undefined;
+  const kind = m[3] ? KIND[m[3]]! : `${{ m: "Man", p: "Pin", s: "Sou" }[m[2] as "m" | "p" | "s"]}${m[1]}`;
+  if (!m[4]) return kind;
+  const f = INDEX.tiles[kind]?.[COLOR[m[4]]!];
+  return f?.replace(/^.*\//, "").replace(/\.svg$/, "");
+}
 const NAMES = ["赤5萬", "金5筒", "赤5索", "金1筒", "虹7索", "銀北", "金東"];
 
 async function open(page: Page, query = "", body = SAMPLE): Promise<string[]> {
@@ -123,6 +136,39 @@ test("a tiles.set log with kita: the pulled norths are never drawn as a back, an
   expect(got.Nv[0]).not.toBe(got.N[0]);
   expect(errors).toEqual([]);
 });
+
+// 全部の局の全部の行で、卓に描いた牌の絵のファイル（data-face）が、牌譜の表記から index.json で引いたものと同じ（REPLAY_TILES_UI §6.2）
+for (const [name, body] of [["tile-set", SAMPLE], ["tile-set with kita", KITA]] as const)
+  test(`a ${name} log: through every event, every tile on the table is drawn from the picture file its notation names (pc)`, async ({ page }, info) => {
+    test.skip(info.project.name !== "pc", "pc の窓だけ（全部の行を進めるので重い）");
+    test.setTimeout(240_000);
+    const kyoku = body.split("\n").filter((l) => l.includes('"type":"kyoku_start"')).length;
+    const errors = await open(page, "&kyoku=0&event=0", body);
+    const seen = await page.evaluate(async (kyoku) => {
+      const out: Record<string, string[]> = {};
+      for (let k = 0; k < kyoku; k++) {
+        await window.__replay.goto(k, 0);
+        do {
+          for (const t of document.querySelectorAll<HTMLElement>("#table .tile[data-tile]")) {
+            const faces = (out[t.dataset.tile!] ??= []);
+            const f = t.dataset.face ?? "";
+            if (!faces.includes(f)) faces.push(f);
+          }
+          if (window.__replay.position()!.kyoku !== k) break;
+        } while (await window.__replay.next());
+      }
+      return out;
+    }, kyoku);
+    const bad = Object.entries(seen)
+      .filter(([tile]) => tile !== "?")
+      .filter(([tile, faces]) => faces.length !== 1 || faces[0] !== faceOf(tile))
+      .map(([tile, faces]) => `${tile}: ${faces.join(",")} (want ${faceOf(tile)})`);
+    expect(bad).toEqual([]);
+    // 色の牌が出ている（5 種より多く）。裏（?）には印がない
+    expect(Object.keys(seen).filter((t) => /[rvgn]$/.test(t)).length).toBeGreaterThan(4);
+    expect(seen["?"] ?? [""]).toEqual([""]);
+    expect(errors).toEqual([]);
+  });
 
 // 写し（REPLAY_TILES_UI §6.3）：色の牌が河（金1筒・赤5索）と手牌（金5筒など）に出た局面と、結果の窓（ドラ 2・祝儀の内訳）。CI（ubuntu）で撮ったものだけを正とする
 for (const [name, kyoku, event] of [["tile-set-table", 2, 122], ["tile-set-result", 2, 124]] as const)
