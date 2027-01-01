@@ -1656,3 +1656,4 @@
   watchdog が `eval_gave_up` で学習を止め、学習は u2 で終わった（終了コード 0）。元は `fever1u.toml`（`fever1a.toml` の写し）に `eval.priority = "idle"` がなかったこと（A の試しは評価のプロセスなしで回したので出なかった）。
   両方の設定に `priority = "idle"` を足し、configs の全部の設定で起動の確かめを通すテスト（`test_every_config_passes_the_eval_thread_check`）を足した。学習の中身は変わらない。
   その記録は `runs/fever1u_abort0102` に移して残し、直した commit の木で `runs/fever1u` を u0 から起動し直す（同じ種）
+- **2 回目の起動**：2027-01-02 08:09:58 JST、同じコマンドで `runs/fever1u` を u0 から（根の PID 2240、Idle）。作業フォルダは同じ `C:\Users\tetsu\mahjong-run-fever1u` を d6506e4e（直した commit、83253eac との差は設定とテストと文書だけ）に移した。起動の 2.5 分後、評価のプロセスは落ちていない
