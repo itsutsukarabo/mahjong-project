@@ -35,6 +35,9 @@
       #table { grid-area: table; position: relative; min-width: 0; min-height: 0; overflow: hidden; touch-action: pan-y; }
       #side { grid-area: side; width: 300px; overflow: auto; border-left: 1px solid #243244; background: #111a24; padding: 8px; box-sizing: border-box; }
       body[data-layout="portrait"] #side, body[data-narrow] #side { display: none; }
+      #tileEffectsWin { position: fixed; z-index: 60; top: 44px; left: 50%; transform: translateX(-50%); width: min(92vw, 360px); max-height: 70vh; overflow: auto; background: #111a24; border: 1px solid #36506b; border-radius: 8px; padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
+      #tileEffectsWin[hidden] { display: none; }
+      #tileEffectsClose { align-self: flex-end; }
       #controls { grid-area: controls; display: flex; gap: 6px; align-items: center; justify-content: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: #121b26; border-top: 1px solid #243244; box-sizing: border-box; }
       #controls button { min-width: 56px; height: 48px; font-size: 16px; padding: 0 10px; cursor: pointer; }
       #controls button.big { min-width: 76px; font-weight: 700; }
@@ -65,6 +68,7 @@
             <label><input id="ai" type="checkbox" checked /> AI の判断（注釈）</label>
             <label><input id="anim" type="checkbox" checked /> アニメーション</label>
             <label>配置 <select id="layout"><option value="auto">自動</option><option value="landscape">横画面</option><option value="portrait">縦画面</option></select></label>
+            <button id="tileEffectsBtn" type="button" hidden title="この牌譜の牌の設定で、効果のある牌の一覧（REPLAY_TILES_UI §3.1）">牌の効果</button>
           </fieldset>
           <fieldset>
             <legend>移動</legend>
@@ -81,6 +85,10 @@
     </header>
     <main id="table"></main>
     <aside id="side"></aside>
+    <div id="tileEffectsWin" role="dialog" aria-label="牌の効果" hidden>
+      <div id="tileEffectsBody"></div>
+      <button id="tileEffectsClose" type="button">閉じる</button>
+    </div>
     <footer id="controls">
       <button id="prevKyoku" title="前の局">⏮</button>
       <button id="prev" class="big" title="1手戻る（←）">◀</button>

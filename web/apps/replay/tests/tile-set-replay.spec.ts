@@ -1,0 +1,89 @@
+// 牌の設定の卓（tiles.set、版 1.0）の牌譜の再生（REPLAY_TILES_UI §6.2、区切り R-5）。見本の牌譜 tests/tile-set/tenhou-yonma-set.mjlog.jsonl を ?log= で開く
+// ・牌の効果の一覧：横画面は右の欄、どの画面も上の帯のメニューの「牌の効果」から小さな窓（R5 の答え）。効果のある 7 行。今の牌譜では出さない
+// ・卓の色の牌は裏の絵にならない、結果の窓の役「牌のドラ」と祝儀の内訳（tile・tile_mul・score_digit）の言葉
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Page, expect, test } from "@playwright/test";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const SAMPLE = readFileSync(join(here, "tile-set", "tenhou-yonma-set.mjlog.jsonl"), "utf8");
+const NAMES = ["赤5萬", "金5筒", "赤5索", "金1筒", "虹7索", "銀北", "金東"];
+
+async function open(page: Page, query = ""): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await page.route("**/tile-set-sample.mjlog.jsonl", (r) => r.fulfill({ body: SAMPLE, contentType: "application/json" }));
+  await page.goto(`/?log=tile-set-sample.mjlog.jsonl${query}`);
+  await page.evaluate(() => window.__replay.ready);
+  await expect(page.locator("#error")).toHaveText("");
+  return errors;
+}
+
+test("the effect list of a tiles.set log: the side column (pc) and the small window from the top menu", async ({ page }, info) => {
+  const errors = await open(page);
+  if (info.project.name === "pc") {
+    await expect(page.locator("#side .tile-effects-row")).toHaveCount(7);
+    await expect(page.locator("#side .tile-effects-name")).toHaveText(NAMES);
+    await expect(page.locator("#side .tile-effects-list").nth(1)).toHaveText("ドラ ＋1・祝儀 2 枚");
+  }
+  await page.locator("#menu summary").click();
+  await page.locator("#tileEffectsBtn").click();
+  const win = page.locator("#tileEffectsWin");
+  await expect(win).toBeVisible();
+  await expect(win.locator(".tile-effects-name")).toHaveText(NAMES);
+  for (const e of await win.locator(".tile-effects-pic .tile").all()) await expect(e).not.toHaveClass(/tile-back/);
+  // 窓は画面の中に収まる
+  const box = (await win.boundingBox())!;
+  const vp = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+  await page.locator("#tileEffectsClose").click();
+  await expect(win).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test("a tiles.set log: coloured tiles on the table are drawn with their pictures, and the result window counts tile_dora with dora and names the tile chips", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "pc の窓だけ");
+  const errors = await open(page, "&kyoku=2&event=124");
+  // 局 2 の終わり：役 dora 1・tile_dora 1 は、ドラの類の合計の欄で「ドラ 2」（result.ts、labels.ts の DORA_KINDS、オーナー 2026-12-31）。
+  // 祝儀の内訳 tile（金5筒 2）・tile_mul（掛け ×2 ＋2）
+  const result = page.locator('#table [data-part="result"]').first();
+  await expect(result).toBeVisible();
+  await expect(result).toContainText("ドラ 2");
+  await expect(result.locator(".chips-items")).toContainText("金5筒 2・掛け ×2 ＋2");
+  for (const e of await page.locator("#table .tile").all()) await expect(e).not.toHaveClass(/tile-back/);
+  // 局 5 の終わり：score_digit（点の数字 9 → 9）
+  await page.evaluate(() => window.__replay.goto(5, 127));
+  await expect(page.locator('#table [data-part="result"] .chips-items').first()).toContainText("点の数字 9 → 9");
+  expect(errors).toEqual([]);
+});
+
+test("a current log (no tiles.set) shows no effect list and no menu button", async ({ page }) => {
+  await page.goto("/?log=fixtures/sample.mjlog.jsonl");
+  await page.evaluate(() => window.__replay.ready);
+  await expect(page.locator("#tileEffectsBtn")).toBeHidden();
+  await expect(page.locator(".tile-effects")).toHaveCount(0);
+});
+
+test("a tiles.set log: through every event, no tile in a hand, river or meld is drawn as a back (pc)", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "pc の窓だけ（全部の行を進めるので重い）");
+  test.setTimeout(240_000);
+  const errors = await open(page, "&kyoku=0&event=0");
+  const bad = await page.evaluate(async () => {
+    const out: string[] = [];
+    const sel = '#table [data-part="hand"] .tile, #table [data-part="river"] .tile, #table [data-part="melds"] .tile';
+    for (let k = 0; k < 9; k++) {
+      await window.__replay.goto(k, 0);
+      do {
+        const n = document.querySelectorAll(`${sel.split(", ").map((s) => `${s}.tile-back`).join(", ")}`).length;
+        if (n > 0) { const p = window.__replay.position()!; out.push(`${p.kyoku}:${p.event} ${n}`); }
+        if (window.__replay.position()!.kyoku !== k) break;
+      } while (await window.__replay.next());
+    }
+    return out;
+  });
+  expect(bad.slice(0, 5)).toEqual([]);
+  expect(errors).toEqual([]);
+});

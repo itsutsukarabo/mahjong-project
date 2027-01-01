@@ -6,9 +6,9 @@
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
-  ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, holdWinSwap, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, resultKey, sideCss, useTableRules,
+  ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, holdWinSwap, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, resultKey, sideCss, tileEffectsEl, tilesNow, useTableRules,
 } from "@mj/render-2d";
-import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs } from "@mj/table-model";
+import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs, type TileRow, tileSetOf } from "@mj/table-model";
 import { PredictPanel, predictCss } from "./predict-panel";
 
 const FIXTURES: [string, string, string | null][] = [
@@ -36,6 +36,8 @@ const $ = <T extends HTMLElement>(id: string): T => {
   if (!e) throw new Error(`#${id} missing`);
   return e as T;
 };
+/** 今の牌譜の tiles.set の行（牌の効果の一覧に渡す。今の牌譜では空） */
+let tileRows: TileRow[] = [];
 
 const style = document.createElement("style");
 style.textContent = css + sideCss + predictCss;
@@ -173,7 +175,11 @@ function draw(animate = false, opening = false): void {
   }
   flashes.apply(host, v);
   panel.setLocked(hide);
-  if (kind === "landscape") renderSide($("side"), shown, v, annotLoaded ? mode : null, showAi);
+  if (kind === "landscape") {
+    renderSide($("side"), shown, v, annotLoaded ? mode : null, showAi);
+    const fx = tileEffectsEl(tileRows, tilesNow());
+    if (fx) $("side").append(fx);
+  }
   $<HTMLSelectElement>("kyoku").value = String(model.kyokuPos);
   for (const [id, label] of [["junme", "junmeLabel"], ["junmeMenu", "junmeMenuLabel"]] as const) {
     const j = $<HTMLInputElement>(id);
@@ -253,6 +259,9 @@ async function openLog(text: string, annot: string | null, annotName: string | n
   }
   // 抜きの言葉と牌の絵は、牌譜の 1 行目のルールで決まる（table-model の tableKind）
   await useTableRules(logRules(text));
+  // 牌の効果の一覧（REPLAY_TILES_UI §3.1・R-5）：牌の設定の卓（tiles.set、版 1.0）の効果のある牌だけ。今の牌譜では出さない（Q-配信-2 の答え a）
+  tileRows = tileSetOf(logRules(text)).rows;
+  showTileEffects();
   model = m;
   source = { log: logName, annot: annotName };
   // 予測の確認：predict.candidates・predict.reads のある注釈だけ（古い注釈ではボタンを出さない）
@@ -484,3 +493,22 @@ window.__replay = {
   flashes,
   hideSeed,
 };
+
+
+/**
+ * 牌の効果の一覧の窓（上の帯のメニューから開く小さな窓。R5 の答え、オーナー 2026-12-31：スマホの縦画面は右の欄がないので、ここで見る）。
+ * 効果のある牌がない牌譜では、メニューのボタンを出さない
+ */
+function showTileEffects(): void {
+  const fx = tileEffectsEl(tileRows, tilesNow());
+  $("tileEffectsBtn").hidden = fx === null;
+  const body = $("tileEffectsBody");
+  body.replaceChildren(...(fx ? [fx] : []));
+  if (!fx) $("tileEffectsWin").hidden = true;
+}
+$("tileEffectsBtn").onclick = () => {
+  showTileEffects();
+  $("tileEffectsWin").hidden = false;
+  $<HTMLDetailsElement>("menu").open = false;
+};
+$("tileEffectsClose").onclick = () => ($("tileEffectsWin").hidden = true);

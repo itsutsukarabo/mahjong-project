@@ -355,4 +355,12 @@ export const css = `
 .fx-overlay > .dora { font-size: ${minFont("13px")}; line-height: 1.3; justify-content: flex-end; }
 .fx-sticks { display: flex; align-items: center; --c: 266px; }
 .fx-sticks > .center-sticks { gap: 8px; }
+/* 牌の効果の一覧（tile-effects.ts の tileEffectsEl。REPLAY_TILES_UI §3.1）：牌の絵（小）・名前・枚数・効果の 1 行 */
+.tile-effects { display: flex; flex-direction: column; gap: 4px; font-size: ${minFont("12px")}; color: #dfe7f0; }
+.tile-effects-head { font-weight: 700; }
+.tile-effects-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tile-effects-pic { --tw: 22px; --th: 29px; display: inline-flex; }
+.tile-effects-name { min-width: 4em; }
+.tile-effects-count { color: #8d9bad; }
+.tile-effects-list { flex: 1 1 8em; }
 `;
