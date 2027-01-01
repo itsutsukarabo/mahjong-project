@@ -686,10 +686,13 @@ let feverSeen = false;
  * （抜きの言葉・牌の絵・抜いた牌の 8 枚の欄と、それに合わせて動く箱）。
  * 選んだルールの名前（config.rules）を見るのは、対局の前だけ（その牌の絵を先に読む・窓の字）
  */
+/** 最後の setKind の牌の絵の用意と、その後の描き直しが済むまで（テストが、描き直しの前後で画素を比べないように待つ） */
+let tableTiles: Promise<void> = Promise.resolve();
+
 function setKind(rules: LogRules | null): void {
   // 卓の形はすぐに替わる。牌の絵は、始める前に読んであれば何もしない
   // 牌の設定の卓の色の牌（5pg・Nv など）は、一枚絵を作り直した後に絵になる（配信の cf25c641）。作り直しの間に描いた卓は裏のままなので、済んだら描き直す
-  useTableRules(rules)
+  tableTiles = useTableRules(rules)
     .then(() => {
       if (config && states[shown]) draw(false);
     })
@@ -3136,6 +3139,8 @@ declare global {
       paused(): boolean;
       /** 対局中のルールのパネル（開いていなければ null）：場所（画面の px）・重ねる形か・中身を描いたか */
       rulesPanel(): { over: boolean; x: number; y: number; w: number; h: number; by: string; shown: boolean } | null;
+      /** 卓のルールの牌の絵の用意（useTableRules）と、その後の描き直しが済むまで */
+      tableTiles(): Promise<void>;
       keys(): Bindings;
       sound(): { prefs: ReturnType<AudioSettings["get"]>; se: { state: string; volume: number; played: Record<string, number> } | null; bgm: { state: string; volume: number } | null };
       /** 届いた結果の窓の知らせ（届いたまま。left はオンラインだけ、演出の間は null。open は 1 人の対局で演出が終わった知らせ）。2 つは同じもの */
@@ -3238,6 +3243,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   },
   paused: () => paused,
   rulesPanel: () => (panelOpen ? { ...panelNow(), shown: !$("rulesPanel").hidden } : null),
+  tableTiles: () => tableTiles,
   keys: () => keys,
   sound: () => ({ prefs: audio.get(), se: sound.se ? { ...sound.se.info } : null, bgm: sound.bgm ? { state: sound.bgm.info.state, volume: sound.bgm.info.volume } : null }),
   winWaits: () => [...winWaits],

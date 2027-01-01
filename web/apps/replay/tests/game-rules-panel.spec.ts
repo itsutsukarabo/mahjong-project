@@ -152,6 +152,9 @@ for (const rules of ["tenhou-sanma", "tenhou-yonma", "fever-sanma"]) {
       await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
       await expect(page.locator("#controls > button")).toHaveCount(7);
       // 3D の四麻は、今は 2D の卓で描く（3D の卓は 3 席だけ）
+      // 牌の絵の用意（フィーバーの牌の一枚絵）が済んで卓を描き直すのを待つ。待たないと、開く前と後の写しの間に描き直しが来て、
+      // パネルの外の画素が変わる（CI 53091822758 の 1280×720。o109 で、作り直しの後に描き直すようにした）
+      await page.evaluate(() => window.__game.tableTiles());
       const mode = (await page.evaluate(() => window.__game.view3d())).mode;
       const drawn3d = view3d && rules !== "tenhou-yonma";
       expect(mode).toBe(drawn3d ? "3d" : "2d");

@@ -272,9 +272,12 @@ test("a late change event from a row that was drawn again, or with the value the
   await input("points.starting").dispatchEvent("change");
   await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
   expect(await old!.evaluate((e) => e.isConnected)).toBe(false);
-  await input("points.returning").fill("31000");
-  await input("points.returning").dispatchEvent("change");
-  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 2 個の項目を基本の値から変えています");
+  // 前の変更の後の描き直しが遅れて来ると、入れた欄ごと替わって変更が届かない（CI 53091822758）ので、届いた印が出るまで入れ直す
+  await expect(async () => {
+    await input("points.returning").fill("31000");
+    await input("points.returning").dispatchEvent("change");
+    await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 2 個の項目を基本の値から変えています", { timeout: 2_000 });
+  }).toPass();
   // CI の形：最後の変更の後に、外れた欄から基本の値（35000）の change と、今の欄から描いた時と同じ値の change が遅れて届く。どちらも変更にしない
   // （直す前は、外れた欄の change で持ち点が基本の値に戻り、1 個になった）
   await old!.evaluate((e) => {
