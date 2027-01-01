@@ -47,7 +47,8 @@ async function measureTiles(jobs: Job[]): Promise<Measured[]> {
   // 色ごとの「その色になった」の見方（塗った色の値は SOURCE.md）
   const isColor: Record<string, (r: number, g: number, b: number) => boolean> = {
     red: (r, g, b) => Math.hypot(r - 215, g - 30, b - 30) < 45,
-    silver: (r, g, b) => hsv(r, g, b).s < 0.3 && hsv(r, g, b).h >= 190 && hsv(r, g, b).h <= 230 && Math.max(r, g, b) <= 160,
+    // 銀：青みのある灰（オーナー 2027-01-02、Q-配信-10 の案 1。#2c4160〜#6a86ad：彩度 0.39〜0.54・色相 214〜216）。前の灰（彩度 0.16〜0.25）はここで外れる
+    silver: (r, g, b) => hsv(r, g, b).s >= 0.3 && hsv(r, g, b).s <= 0.6 && hsv(r, g, b).h >= 200 && hsv(r, g, b).h <= 230 && Math.max(r, g, b) <= 180,
     gold: (r, g, b) => hsv(r, g, b).h >= 32 && hsv(r, g, b).h <= 48 && hsv(r, g, b).s > 0.7,
     rainbow: (r, g, b) => hsv(r, g, b).s > 0.5,
   };
