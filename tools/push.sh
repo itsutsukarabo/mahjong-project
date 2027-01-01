@@ -167,7 +167,8 @@ tree_of() {
 #      1 の値と同じ時だけ、開いたものを止める（Kill。開いたハンドルで止めるので、確かめと止める間に番号が使い回されることはない）
 #   5. 見回し：止めた後、木の PID を親に持ち、起動した時刻がその親と同じか後のプロセス（止めている間に生まれた子）があれば、
 #      20 回まで、0.2 秒ごとに見回して止める（学習の launch_hidden.py の 56f14f3c と同じ）
-#   6. 記録：止めた PID（killed=）と止めなかった PID（skipped=、訳つき）を 1 行ずつ出す。push.sh はそれを記録の mj-push-log に書く
+#   6. 記録：止めた PID（killed=。1 の起動した時刻を start= に添える）と止めなかった PID（skipped=、訳つき）を 1 行ずつ出す。push.sh はそれを
+#      記録の mj-push-log に書く。止めた後にいなくなったかを見る時は、PID と start= の組で見る（番号は使い回されるので。2027-01-01 の配信の落ち）
 # 起動した時刻の細かさ（2026-12-30 に手元で測った）：Get-Process は 100 ns、CreationDate は 1 µs。子は親の 3〜10 ms 後に起動していた。
 # 使い回しで紛れ込むプロセス X は、元の親が生きている間に起動し、元の親が終わってから、根が同じ番号で起動する。X と根が同じ 1 µs に入ることは
 # ないので、「同じか後」で取り違えない（「後」だけにすると、親と同じ 1 µs に起動した本当の子を落とす）
@@ -207,7 +208,7 @@ function Stop-Checked([int]$id, [long]$ticks) {
     if (-not $now) { return "skipped=$id gone" }
     if ($now.Ticks -ne $ticks) { return "skipped=$id start-time-changed" }
     Add-Content -LiteralPath $env:MJ_KT_FAKE_KILLS -Value "$id" -Encoding ascii
-    return "killed=$id"
+    return "killed=$id start=$ticks"
   }
   try { $p = [Diagnostics.Process]::GetProcessById($id) } catch { return "skipped=$id gone" }
   try {
@@ -215,7 +216,7 @@ function Stop-Checked([int]$id, [long]$ticks) {
     # 1 µs に切り捨てる（整数で。double で割ると 18 桁の下の桁が丸められて、同じプロセスでも合わない）
     if (($g - ($g % 10)) -ne $ticks) { return "skipped=$id start-time-changed" }
     $p.Kill()
-    return "killed=$id"
+    return "killed=$id start=$ticks"
   } catch {
     $why = $_.Exception.GetType().Name
     try { if ($p.HasExited) { $why = "gone" } } catch {}

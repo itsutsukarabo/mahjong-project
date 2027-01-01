@@ -1199,10 +1199,25 @@ def test_each_check_leaves_its_own_logs_and_only_old_ones_of_push_sh_are_removed
 LOAD_LINE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=(\d+%|\?) free=\d*MB commit=(\d+|\?)MB npool=(\d+|\?)MB top=.*")
 
 
+def win_procs():
+    """Windows の PID → 起動した時刻（Win32_Process の CreationDate の UTC の Ticks。kill_tree_win の start= と同じ値）"""
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                          "Get-CimInstance Win32_Process | % { '' + $_.ProcessId + ' ' + $_.CreationDate.ToUniversalTime().Ticks }"],
+                         capture_output=True, text=True, timeout=60).stdout.split()
+    return {int(a): int(b) for a, b in zip(out[::2], out[1::2]) if b.isdigit()}
+
+
+def same_alive(pid, start):
+    """その PID・その起動した時刻のプロセスがまだ一覧にあるか。番号だけでは見ない（止めた後に番号がほかのプロセスに使い回される）"""
+    return win_procs().get(pid) == start
+
+
 def pid_alive(pid):
     if sys.platform == "win32":
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
-        return f'"{pid}"' in out
+        # バイトのまま読む：いない PID の時の tasklist の知らせは日本語（コードページ 932）で、-X utf8 の text=True で読むと、
+        # 読む糸の UnicodeDecodeError で stdout が None になり、TypeError で落ちた（2027-01-02 00:40、手元の全部の回で 2 本）
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True).stdout
+        return f'"{pid}"'.encode("ascii") in out
     try:
         os.kill(pid, 0)
     except OSError:
@@ -1241,13 +1256,48 @@ def test_a_slow_recorder_does_not_hold_the_check(repos, stopped):
     marks = [(x.parent / "mj-push-log").read_text(encoding="utf-8") for x in logs]
     got = [re.search(r"^load_stopped=(\d+)( by=child)?$", m, re.M) for m in marks]
     assert all(got), marks
-    # load.id を書く前（30 秒の遅れの中）に止めたので、子の Windows の PID で止めた。その PID はもう生きていない
+    # load.id を書く前（30 秒の遅れの中）に止めたので、子の Windows の PID で止めた。止めたプロセスはいなくなる
     assert all(g.group(2) for g in got), marks
-    assert not [g.group(1) for g in got if pid_alive(int(g.group(1)))], marks
+    # 前は止めた直後に PID の番号だけを 1 回見ていた（2027-01-01 19:25、配信の手元で load_stopped=35224 が生きていると見えて落ちた）。
+    # 番号は使い回され、混んだ PC では一覧から消えるのも遅れる（test_tree_stop_on_a_real_windows_tree と同じ）。止めた PID と起動した時刻の組
+    # （kill_tree_win の killed= と start=）が一覧からいなくなるまで待つ。打ち切りの 300 秒は揺れを隠すためのものではなく、「消えるまで待つ」の
+    # 上限（止め損ねた時に終わらないテストにしないため。オーナー 2027-01-01 23:15）
+    stops = [re.search(rf"^tree_stop load killed={g.group(1)} start=(\d+)$", m, re.M) for g, m in zip(got, marks)]
+    assert all(stops), marks
+    pairs = [(int(g.group(1)), int(s.group(1))) for g, s in zip(got, stops)]
+    until(lambda: not [p for p in pairs if same_alive(*p)], f"the recorder is gone: {pairs} {marks}", seconds=300)
     sizes = [x.stat().st_size if x.exists() else 0 for x in logs]
     time.sleep(2)
     assert sizes == [x.stat().st_size if x.exists() else 0 for x in logs]
 
+
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows の tasklist")
+def test_pid_alive_says_no_for_a_gone_pid_in_any_code_page():
+    """いなくなったプロセスの PID：tasklist は日本語の知らせを出す。前の pid_alive（text=True）は -X utf8 で読めずに TypeError で落ちた"""
+    q = subprocess.Popen([sys.executable, "-c", "pass"])
+    q.wait(60)
+    until(lambda: not pid_alive(q.pid), f"{q.pid} is gone", seconds=60)
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows の PID と起動した時刻")
+def test_a_reused_pid_is_not_taken_for_the_stopped_recorder():
+    """止めた記録の PID の番号が、ほかのプロセスに使い回された形：番号だけで見る形（pid_alive、前の test_a_slow_recorder_does_not_hold_the_check）は
+    「止めた記録がまだ生きている」と取り違える。PID と起動した時刻の組で見る形（same_alive）は取り違えない（2027-01-01 19:25 の配信の落ち。
+    元が使い回しか、消えるのが遅れたのかは、落ちた時の記録が残っていなくて分からない［推測］。どちらでも、組で見て、いなくなるまで待つ）"""
+    q = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    try:
+        now = win_procs()
+        assert q.pid in now
+        start = now[q.pid]
+        # 止めた記録 = 同じ番号で、q より前に起動していたプロセス（もういない）
+        stopped = (q.pid, start - 10)
+        assert pid_alive(stopped[0])  # 前の見方：番号が一覧にあるので「まだ生きている」と取り違える
+        assert not same_alive(*stopped)  # 組で見ると、止めた記録はもういない
+        assert same_alive(q.pid, start)  # 生きている q 自身は、組で見ても生きている
+    finally:
+        q.kill()
+        q.wait(30)
 
 def check_sh_env_block():
     """tools/check.sh の「git の環境変数を外す」の所"""
@@ -1653,7 +1703,7 @@ TREE = [(1, 0, 10), (100, 1, 1000), (101, 100, 1100), (102, 101, 1200), (90, 100
 def test_tree_stop_follows_only_children_started_after_their_parent(tmp_path):
     out, got = kill_tree(tmp_path, 100, [TREE])
     assert got == [100, 101, 102], out  # 親から先に、1 つずつ
-    assert out == ["killed=100", "killed=101", "killed=102"], out
+    assert out == ["killed=100", "start=1000", "killed=101", "start=1100", "killed=102", "start=1200"], out
 
 
 @needs_ps
