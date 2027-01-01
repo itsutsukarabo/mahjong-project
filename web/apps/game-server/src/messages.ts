@@ -4,11 +4,13 @@
 // サーバーでは受けない種類：selfplay・rebuild・verify_model（GAME_UI §9.24。手元の Worker だけのもの）
 import { type GameAuto, readAuto } from "@mj/engine/auto";
 import { GAME_RULES, type GameRules } from "@mj/engine/game-protocol";
-import type { RoomRules } from "@mj/engine/online";
+import { MESSAGE_MAX_BYTES, messageBytes, messageMaxBytes, type RoomRules, SET_RULES_MAX_BYTES } from "@mj/engine/online";
 import type { Length, SeatSet, TimeSetting } from "./rooms.ts";
 
-/** 1 つの中身の大きさの上限（バイト） */
-export const MESSAGE_MAX_BYTES = 16384;
+/** 1 つの中身の大きさの上限（バイト）：画面と同じ @mj/engine/online の値（GAME_PROTOCOL §5.6 第37版）。set_rules は 64 KB、ほかは 16 KB */
+export { MESSAGE_MAX_BYTES, messageMaxBytes, SET_RULES_MAX_BYTES };
+/** 受け口（WebSocket の maxPayload）の上限：一番大きい種類の上限。これを越えるものは読む前に切る */
+export const WIRE_MAX_BYTES = SET_RULES_MAX_BYTES;
 /** set_rules の edits の項目の数の上限（カタログの全部の項目より多い。中身の値はエンジンが確かめる） */
 export const EDITS_MAX = 400;
 
@@ -100,17 +102,21 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
 };
 
 export function parseClient(raw: string | Buffer): Parsed {
-  const bytes = typeof raw === "string" ? Buffer.byteLength(raw, "utf8") : raw.length;
-  if (bytes > MESSAGE_MAX_BYTES) return { ok: false, error: `too large (${bytes} > ${MESSAGE_MAX_BYTES} bytes)` };
+  const text = typeof raw === "string" ? raw : raw.toString("utf8");
+  const bytes = typeof raw === "string" ? messageBytes(raw) : raw.length;
+  if (bytes > WIRE_MAX_BYTES) return { ok: false, error: `too large (${bytes} > ${WIRE_MAX_BYTES} bytes)` };
   let v: unknown;
   try {
-    v = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+    v = JSON.parse(text);
   } catch {
     return { ok: false, error: "not JSON" };
   }
   if (!isObj(v) || typeof v.type !== "string") return { ok: false, error: "no type" };
   const spec = FIELDS[v.type as ClientMessage["type"]];
   if (!Object.hasOwn(FIELDS, v.type) || !spec) return { ok: false, error: `unknown type ${JSON.stringify(v.type).slice(0, 40)}` };
+  // 種類ごとの上限（set_rules は 64 KB、ほかは 16 KB）。越えた時はこの中身だけを断り、接続は切らない（オーナー 2027-01-01 23:15）
+  const max = messageMaxBytes(v.type);
+  if (bytes > max) return { ok: false, error: `${v.type} too large (${bytes} > ${max} bytes)` };
   for (const k of Object.keys(v)) if (k !== "type" && !spec.need.includes(k) && !spec.may?.includes(k)) return { ok: false, error: `unknown field ${k.slice(0, 40)}` };
   for (const k of spec.need) if (!(k in v)) return { ok: false, error: `missing ${k}` };
   const bad = (k: string) => ({ ok: false as const, error: `bad ${k}` });

@@ -5,7 +5,7 @@ import type { Socket } from "node:net";
 import { WebSocketServer } from "ws";
 import type { ServerConfig } from "./config.ts";
 import { Hub, type HubOptions } from "./hub.ts";
-import { MESSAGE_MAX_BYTES } from "./messages.ts";
+import { WIRE_MAX_BYTES } from "./messages.ts";
 import { originOk } from "./origin.ts";
 import { listPages, servePages } from "./pages.ts";
 import { Records } from "./records.ts";
@@ -59,11 +59,12 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     res.end();
   });
   if (cfg.selfOnly) http.on("connection", (x) => void (same(x) || x.destroy()));
-  // 中身の大きさの上限は ws の受け口でも掛ける（大きい中身を読む前に切る）
+  // 中身の大きさの上限は ws の受け口でも掛ける（大きい中身を読む前に切る）。受け口は一番大きい種類の上限（set_rules の 64 KB）で、
+  // 種類ごとの上限（ほかは 16 KB）は読んだ後に messages.ts が見て、その中身だけを断る（接続は切らない）
   const wss = new WebSocketServer({
     server: http,
     path: "/ws",
-    maxPayload: MESSAGE_MAX_BYTES,
+    maxPayload: WIRE_MAX_BYTES,
     verifyClient: ({ origin, req }: { origin: string | undefined; req: IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
       if (!originOk(req.headers.origin ?? origin, cfg.origin)) return done(false, 403);
       if (wss.clients.size >= (o.maxSockets ?? MAX_SOCKETS)) return done(false, 503);

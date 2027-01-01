@@ -1487,6 +1487,54 @@ test("the tile settings of a room (GAME_TILES_UI §1, Q-対戦-13 a): the host c
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+test("a set_rules over 64 KB is not sent: the host's window says why, the room keeps its rules and the next change goes through (GAME_PROTOCOL 37, owner 2027-01-01 23:15)", async ({ browser }) => {
+  // 画面から送った set_rules を数える（送らないことを見る）
+  let sent = 0;
+  const a = await host(browser, "主", {
+    before: async (p) => {
+      await p.routeWebSocket(/\/ws$/, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((m) => {
+          if ((JSON.parse(String(m)) as { type: string }).type === "set_rules") sent++;
+          server.send(m);
+        });
+        server.onMessage((m) => ws.send(m));
+        ws.onClose(() => {});
+        server.onClose(() => {});
+      });
+    },
+  });
+  const b = await guest(browser, a.url, "友", { sit: false });
+  await a.page.locator("#lobbyRules").selectOption("tenhou-yonma");
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("天鳳四麻");
+  await a.page.locator("#lobbyDetail").click();
+  await a.page.locator("#tilesGroup .fold").click();
+  await a.page.locator("#tilesUse").click();
+  await expect(a.page.locator("#rulesNoticeList li")).toHaveCount(3);
+  await a.page.keyboard.press("Escape");
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("詳細設定で 4 個の項目を変えています");
+  await b.page.locator("#lobbyDetail").click();
+  await b.page.locator("#tilesGroup .fold").click();
+  // 今の牌の 34 種類と赤 5 の 3 行
+  await expect(b.page.locator("#tilesGroup .tileRow")).toHaveCount(37);
+  // 正しい牌の設定・CSV（番号・値・重なりを読む時に確かめる）では 64 KB に届かないので、テストの口から 64 KB を越える値を入れる。
+  // 窓の欄を変えたのと同じ道（editRule）で、エンジンに聞く前に大きさで断り、送らない
+  const before = sent;
+  const rows = Array.from({ length: 1000 }, () => ({ tile: "1m", color: "plain", count: 1, effects: [[1, 13], [2, 100], [3, 13]] }));
+  await a.page.evaluate((r) => window.__game.editRule("tiles.set", r), rows);
+  await expect(a.page.locator("#rulesEditNote")).toContainText("変えられませんでした：部屋に送るルールが大きすぎます（");
+  await expect(a.page.locator("#rulesEditNote")).toContainText("上限は 65536 バイト）");
+  expect(sent).toBe(before);
+  for (const s of [a, b]) await expect(s.page.locator("#tilesGroup .tileRow")).toHaveCount(37);
+  // 接続は続いていて、次の変更は通る
+  await tileRowOf(a.page, "1m", "plain").locator("input.tileCount").fill("3");
+  await tileRowOf(a.page, "1m", "plain").locator("input.tileCount").press("Tab");
+  for (const s of [a, b]) await expect(tileRowOf(s.page, "1m", "plain").locator("input.tileCount")).toHaveValue("3");
+  expect(sent).toBe(before + 1);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 // ---- 家の LAN の確かめ（GAME_LAN_TRIAL §8）のうち、2 つのブラウザの場面で自動にできる所（§8.1 の表。オーナー 2026-12-31 の列の後ろの (1)） ----
 
 /** タイトルの「友人と打つ」から部屋に戻る（同じブラウザの、新しいタブか、やめた後のタイトル）：招待の URL のままなら窓の「入る」、そうでなければ「入った部屋」の一覧から（comeBack と同じ分け方） */

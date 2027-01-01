@@ -1,6 +1,7 @@
 // 画面 → サーバーの中身（src/messages.ts）：大きさ・形・知らない種類と欄を拒む、待ちの範囲（pacing）はどの種類でも受けない、数の上限（行動の番・番号・選択肢の確かめは match.test.ts）
 import { describe, expect, it } from "vitest";
-import { Budget, EDITS_MAX, MESSAGE_MAX_BYTES, parseClient } from "../src/messages.ts";
+import { Budget, EDITS_MAX, MESSAGE_MAX_BYTES, parseClient, SET_RULES_MAX_BYTES, WIRE_MAX_BYTES } from "../src/messages.ts";
+import { bigRules } from "./big-rules.ts";
 
 const ok = (m: unknown) => parseClient(JSON.stringify(m));
 const KEY = "k".repeat(43);
@@ -113,8 +114,25 @@ describe("parseClient", () => {
     expect(ok({ type: "set_rules", member_key: KEY, rules: "tenhou-sanma", length: "single" })).toEqual({ ok: false, error: "missing time" });
     expect(parseClient("{").ok).toBe(false);
     const big = JSON.stringify({ type: "enter", room: "A", player: "0".repeat(32), name: "x".repeat(MESSAGE_MAX_BYTES) });
-    expect(parseClient(big)).toEqual({ ok: false, error: `too large (${Buffer.byteLength(big)} > ${MESSAGE_MAX_BYTES} bytes)` });
+    expect(parseClient(big)).toEqual({ ok: false, error: `enter too large (${Buffer.byteLength(big)} > ${MESSAGE_MAX_BYTES} bytes)` });
     expect(parseClient(Buffer.from(big)).ok).toBe(false);
+  });
+
+  it("the limits by type (GAME_PROTOCOL 37, owner 2027-01-01 23:15): set_rules up to 64 KB, the others 16 KB, anything over 64 KB before reading it", () => {
+    expect([MESSAGE_MAX_BYTES, SET_RULES_MAX_BYTES, WIRE_MAX_BYTES]).toEqual([16384, 65536, 65536]);
+    // 16 KB を越え 64 KB に収まる正しいルール（牌の設定の全部の行と全部の効果）は受ける
+    const rules = bigRules();
+    const text = JSON.stringify({ type: "set_rules", member_key: KEY, rules });
+    const bytes = Buffer.byteLength(text);
+    expect(bytes).toBeGreaterThan(MESSAGE_MAX_BYTES);
+    expect(bytes).toBeLessThan(SET_RULES_MAX_BYTES);
+    expect(parseClient(text)).toEqual({ ok: true, msg: { type: "set_rules", member_key: KEY, rules } });
+    // 同じ大きさのほかの種類は、その種類の上限で断る（種類と大きさと上限を言う）
+    const other = JSON.stringify({ type: "sit", member_key: "k".repeat(bytes - 40), seat: 0 });
+    expect(parseClient(other)).toEqual({ ok: false, error: `sit too large (${Buffer.byteLength(other)} > ${MESSAGE_MAX_BYTES} bytes)` });
+    // 64 KB を越えるものは、種類を読む前に断る（受け口の maxPayload と同じ値）
+    const huge = JSON.stringify({ type: "set_rules", member_key: KEY, rules: { base: "tenhou-yonma", edits: { "tiles.set": "x".repeat(SET_RULES_MAX_BYTES) } } });
+    expect(parseClient(huge)).toEqual({ ok: false, error: `too large (${Buffer.byteLength(huge)} > ${WIRE_MAX_BYTES} bytes)` });
   });
 });
 

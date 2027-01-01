@@ -5,8 +5,16 @@ import type { GameLength, GameMessage, GameRules, RulesDetail } from "./game-pro
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
-/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4、第24版：ルールの詳細設定 S1-f、第30版〔25〕：祝儀のあるルールの局の最後の窓に kyoku_end まで送る S1-h A1。§5.9・§5.8） */
-export const ONLINE_PROTOCOL = 26;
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4、第24版：ルールの詳細設定 S1-f、第30版〔25〕：祝儀のあるルールの局の最後の窓に kyoku_end まで送る S1-h A1、第32版〔26〕：4 つの切り替えを局を進める側が持つ、第37版〔27〕：部屋のルールの知らせの上限を 64 KB に。§5.9・§5.8・§5.6） */
+export const ONLINE_PROTOCOL = 27;
+/** 画面 → サーバーの 1 つの中身の上限（バイト。UTF-8 の JSON の長さ。GAME_PROTOCOL §5.6 第37版）。部屋のルール `set_rules` のほかの種類 */
+export const MESSAGE_MAX_BYTES = 16384;
+/** 部屋のルール `set_rules` の上限（バイト。牌の設定 `tiles.set` の全部の行を送れるように：オーナー 2027-01-01 23:15。前は 16384） */
+export const SET_RULES_MAX_BYTES = 65536;
+/** その種類の中身の上限（バイト）。サーバーの受け口（WebSocket の maxPayload）は一番大きい上限 {@link SET_RULES_MAX_BYTES} */
+export const messageMaxBytes = (type: string): number => (type === "set_rules" ? SET_RULES_MAX_BYTES : MESSAGE_MAX_BYTES);
+/** 中身の大きさ（バイト）：画面が送る JSON の文字列を UTF-8 にした長さ。サーバーも受けた文字列を同じ物差しで測る */
+export const messageBytes = (json: string): number => new TextEncoder().encode(json).length;
 /** 友人戦では持ち時間が要る（オーナーの決め 2026-12-29、案 A）：持ち時間なしのルールを、画面もサーバーも断る言葉 */
 export const NEED_TIME = "友人戦では持ち時間が要ります";
 
@@ -277,6 +285,10 @@ export class OnlineClient {
   /** ホストだけ：ルール（②-3。長さ・持ち時間もルールの値。全部の値を送り、サーバーは確かめるだけ：第24版） */
   setRules(rules: RoomRules): void {
     this.asMember({ type: "set_rules", rules });
+  }
+  /** そのルールを送る set_rules の大きさ（バイト。{@link setRules} が送る中身と同じもの。入る前は入室の鍵を空で数える） */
+  setRulesBytes(rules: RoomRules): number {
+    return messageBytes(JSON.stringify({ type: "set_rules", rules, member_key: this.memberKey ?? "" }));
   }
   /** ホストだけ：席に AI を置く・席を空ける（②-4） */
   setSeat(seat: number, spec: SeatSet): void {

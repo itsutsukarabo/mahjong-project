@@ -12,7 +12,7 @@
 import { AudioSettings, BGM_TRACK_NAMES, type BgmTrack, type ChannelSettings, PIECES, Sound, availableTracks } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import { NEED_TIME, type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomRules, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
+import { NEED_TIME, type OnlineMessage, OnlineClient, SET_RULES_MAX_BYTES, type PublicSeat, type RoomForm, type RoomRules, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesSpec, type RulesView, type TileOp, type TimeSetting } from "@mj/engine/game-protocol";
 import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
@@ -2551,10 +2551,21 @@ async function doOnlineEdit(key: string, value: unknown, notify: boolean, ask?: 
   const { base, edits } = hostRules();
   const before = onlineView;
   let r: RulesEdited;
+  // 部屋に送るルールの大きさ（set_rules の上限 64 KB、サーバーと同じ値と物差し：GAME_PROTOCOL §5.6 第37版）。入れる値だけで越えれば、
+  // エンジンに聞く前に断る（CSV の行の数には上限がない）。エンジンが直した後の値も送る前に測る
+  const large = (e: Record<string, unknown>): string | null => {
+    const n = c.setRulesBytes({ base, edits: e });
+    return n > SET_RULES_MAX_BYTES ? `部屋に送るルールが大きすぎます（${n} バイト。上限は ${SET_RULES_MAX_BYTES} バイト）` : null;
+  };
+  const early = ask ? null : large({ ...edits, [key]: value });
   try {
-    r = await (ask ? ask(base, edits) : client.rulesEdit(base, edits, key, value));
+    r = early ? { ok: false, refused: early } : await (ask ? ask(base, edits) : client.rulesEdit(base, edits, key, value));
   } catch (e) {
     r = { ok: false, refused: String(e) };
+  }
+  if (r.ok) {
+    const late = large(r.edits);
+    if (late) r = { ok: false, refused: late };
   }
   if (r.ok && !(await timed(base, r.edits))) r = { ok: false, refused: NEED_TIME };
   $("rulesEditNote").textContent = r.ok ? "" : `変えられませんでした：${r.refused}`;
@@ -3143,6 +3154,8 @@ declare global {
       rulesPanel(): { over: boolean; x: number; y: number; w: number; h: number; by: string; shown: boolean } | null;
       /** 卓のルールの牌の絵の用意（useTableRules）と、その後の描き直しが済むまで */
       tableTiles(): Promise<void>;
+      /** 詳細設定の 1 つの項目を変える（窓の欄を変えたのと同じ道。画面の操作では作れない大きさの値を送る確かめ：GAME_PROTOCOL §5.6 第37版） */
+      editRule(key: string, value: unknown): Promise<void>;
       keys(): Bindings;
       sound(): { prefs: ReturnType<AudioSettings["get"]>; se: { state: string; volume: number; played: Record<string, number> } | null; bgm: { state: string; volume: number } | null };
       /** 届いた結果の窓の知らせ（届いたまま。left はオンラインだけ、演出の間は null。open は 1 人の対局で演出が終わった知らせ）。2 つは同じもの */
@@ -3246,6 +3259,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   paused: () => paused,
   rulesPanel: () => (panelOpen ? { ...panelNow(), shown: !$("rulesPanel").hidden } : null),
   tableTiles: () => tableTiles,
+  editRule: (key, value) => editRule(key, value),
   keys: () => keys,
   sound: () => ({ prefs: audio.get(), se: sound.se ? { ...sound.se.info } : null, bgm: sound.bgm ? { state: sound.bgm.info.state, volume: sound.bgm.info.volume } : null }),
   winWaits: () => [...winWaits],

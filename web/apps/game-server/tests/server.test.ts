@@ -10,6 +10,8 @@ import { NO_PACING } from "@mj/engine/pacing";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { originOk } from "../src/origin.ts";
 import { type RunningServer, STOPPING, startServer } from "../src/server.ts";
+import { MESSAGE_MAX_BYTES, SET_RULES_MAX_BYTES } from "../src/messages.ts";
+import { bigRules } from "./big-rules.ts";
 
 const SITE = "https://mj.example";
 const top = mkdtempSync(join(tmpdir(), "mj-gs-"));
@@ -189,4 +191,54 @@ it("a waiting room is still there after the server is stopped and started again 
   await t2.stop();
   b.ws.terminate();
   c.ws.terminate();
+});
+
+describe("the size of a message (GAME_PROTOCOL 37, owner 2027-01-01 23:15)", () => {
+  /** つないで、届いたものと閉じた番号を集める */
+  const client = async () => {
+    const ws = (await open(SITE)) as WebSocket;
+    const got: Record<string, unknown>[] = [];
+    const closed: number[] = [];
+    ws.on("message", (d) => got.push(JSON.parse(String(d))));
+    ws.on("close", (code) => closed.push(code));
+    const send = (m: object) => ws.send(JSON.stringify(m));
+    const wait = async (f: (m: Record<string, unknown>) => boolean, what: string) => {
+      for (let i = 0; i < 2000 && !got.some(f) && closed.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(got.some(f), `${what} (closed: ${closed.join(",")})`).toBe(true);
+      return got.filter(f).at(-1)!;
+    };
+    send({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "t" });
+    await wait((m) => m.type === "hello", "hello");
+    return { ws, got, closed, send, wait };
+  };
+
+  it("a set_rules over 16 KB and within 64 KB is taken, and every member gets the same rules; another kind over 16 KB is refused alone, without closing", async () => {
+    const a = await client();
+    a.send({ type: "create", name: "主", player: "a".repeat(32) });
+    const host = (await a.wait((m) => m.type === "entered", "entered")) as { room: string; member_key: string };
+    const b = await client();
+    b.send({ type: "enter", room: host.room, name: "友人", player: "b".repeat(32) });
+    await b.wait((m) => m.type === "entered", "the friend entered");
+    const rules = bigRules();
+    const text = JSON.stringify({ type: "set_rules", member_key: host.member_key, rules });
+    expect(Buffer.byteLength(text)).toBeGreaterThan(MESSAGE_MAX_BYTES);
+    expect(Buffer.byteLength(text)).toBeLessThan(SET_RULES_MAX_BYTES);
+    a.ws.send(text);
+    const same = (m: Record<string, unknown>) => m.type === "room" && JSON.stringify(m.rules) === JSON.stringify(rules);
+    for (const x of [a, b]) await x.wait(same, "the room with the big rules");
+    expect(a.got.filter((m) => m.type === "rejected")).toEqual([]);
+    // ほかの種類が 16 KB を越えた：その中身だけを理由つきで断り、切らない（次の操作は通る）
+    const sit = JSON.stringify({ type: "sit", member_key: "k".repeat(MESSAGE_MAX_BYTES), seat: 0 });
+    a.ws.send(sit);
+    const no = await a.wait((m) => m.type === "rejected", "rejected");
+    expect(no).toEqual({ type: "rejected", message: `sit too large (${Buffer.byteLength(sit)} > ${MESSAGE_MAX_BYTES} bytes)` });
+    a.send({ type: "sit", member_key: host.member_key, seat: 1 });
+    await b.wait((m) => m.type === "room" && (m.seats as { member: number | null }[])[1]!.member === 0, "the host sat after the refusal");
+    expect([a.closed, b.closed]).toEqual([[], []]);
+    // 64 KB を越えるものは、今までどおり受け口が読む前に切る（1009）
+    a.ws.send(JSON.stringify({ type: "set_rules", member_key: host.member_key, rules: { base: "tenhou-yonma", edits: { pad: "x".repeat(SET_RULES_MAX_BYTES) } } }));
+    for (let i = 0; i < 400 && a.closed.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(a.closed).toEqual([1009]);
+    b.ws.close();
+  });
 });
