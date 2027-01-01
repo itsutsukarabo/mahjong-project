@@ -196,8 +196,8 @@ export const pct = (p: number | null): string => (p === null ? "—" : p >= 0.99
 
 export const signed = (v: number): string => (v > 0 ? `+${v.toLocaleString("ja-JP")}` : v.toLocaleString("ja-JP"));
 
-/** 祝儀の内訳の名前（LOG_FORMAT §4.5 の `kind`。今の 4 つ） */
-export const CHIP_JA: Readonly<Record<string, string>> = { ippatsu: "一発", aka: "赤", ura: "裏", yakuman: "役満" };
+/** 祝儀の内訳の名前（LOG_FORMAT §4.5 の `kind`。今の 4 つと、新しいアリスのヒット `alice_hit`〔T5、版 1.0。count ＝ ヒット × hit_chips〕） */
+export const CHIP_JA: Readonly<Record<string, string>> = { ippatsu: "一発", aka: "赤", ura: "裏", yakuman: "役満", alice_hit: "アリス" };
 
 /**
  * 祝儀の内訳の 1 つの言葉（結果の窓の「〇〇：赤 1・裏 2（1 人あたりの枚数）」の 1 つ。REPLAY_TILES_UI §4.4・§8 の R-3）。

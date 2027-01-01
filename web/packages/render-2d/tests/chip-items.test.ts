@@ -20,7 +20,10 @@ describe("chipItemText", () => {
     expect(chipItemText(item("score_digit", 4, { score: 38000, digit: 8 }))).toBe("点の数字 8 → 4");
     expect(chipItemText(item("tile_mul", 3))).toBe("掛け ＋3");
   });
+  it("alice_hit は「アリス」（新しいアリスのヒット、T5。LOG_FORMAT §4.5）", () => {
+    expect(chipItemText(item("alice_hit", 2))).toBe("アリス 2");
+  });
   it("知らない kind はそのまま", () => {
-    expect(chipItemText(item("alice_hit", 1))).toBe("alice_hit 1");
+    expect(chipItemText(item("new_kind", 1))).toBe("new_kind 1");
   });
 });
