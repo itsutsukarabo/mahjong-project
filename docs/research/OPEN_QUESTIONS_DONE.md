@@ -250,6 +250,17 @@
 - 答えを待つ間：T5 は作業の木に置いたまま（commit も push もしない）。T4e-ii は対戦の game.rs を待っている
 - 状態：答えた（オーナー 2027-01-01 18:50）：a。T5 と同じ commit で、カタログに 4 つのキーを足す（`alice.on_*` は play:true、`alice.hit_chips` は play:false。T4 の `tiles.set`〔f2e6fa67〕と同じ形）。条件：rules/edit の 2 つの toml では画面に出さない（段 3 で対戦が決めるまで）。RELATIONS の NotReachable の行も同じ commit。学習の `NOT_OBSERVED` に `alice.on_*` を足すのは学習が learn.log で了解してから（4b8d668 の後の main に載せ直して作る）。今の 8 つのプリセットの観測・行動・牌譜が 1 ビットも変わらないことを obs_rules_x3.rs と mj-core の 21 本で、新しいアリスの卓の牌譜の再生をテストで確かめる。CUSTOM_TILES_PLAN §10-2 に「段 2 の T5 でカタログに入れた」と、17:05 の答えの「段 3 で」を改めたことを書く。見出しの時刻の誤り（18:40 と書いた。正しくは 18:22）を直した
 
+### Q-フィーバー-24：T5 で効果 3 を使えるようにすると落ちる対戦のテストの 1 本を、どう直すか（2027-01-01 19:30 JST）
+- 項目：`crates/mj-wasm/src/tiles_edit.rs:688-697` のテスト `tiles_set_goes_through_the_engine`（対戦の持ち物）
+- 前提が崩れた所：このテストは「まだ使えない効果を断る」例に効果 3 を使い、`"invalid rules: tiles.set: effect 3 is not supported yet"` を待つ。T5 で効果 3（アリスの転落）を使えるようにした（`effect.rs` の AliceFall を made: true。Q-フィーバー-21 の答えの T5）ので、この編集は通り、`unwrap_err` が Ok で落ちる（`cargo test -p mj-wasm --lib`、1/1 19:40 JST ごろ、T5 の作業の木）。ほかの mj-wasm のテスト（RELATIONS の行・詳細設定の表）は通る
+- 問い：このテストをどう直すか
+- 案：
+  - a：例の効果を、まだ使えない効果 6（T6）に替える（`"id":6` と `effect 6 is not supported yet`）。フィーバーが T5 の同じ commit で直す（対戦の了解を game.log でもらってから）。T6 で効果 6 を使えるようにする時は、また替えるか、効果の番号表の外の番号（例：99。`unknown effect` の断り）で断る形に替える
+  - b：対戦が直す（T5 の push は、対戦の直しが main に入ってから）
+- すすめ：a。1 行の例の替えで、テストの意味（まだ使えない効果を断る）は変わらない
+- 答えを待つ間：T5 は作業の木に置いたまま（学習の NOT_OBSERVED の了解も待っている）。Q-22 の check.sh の直しは先に送る
+- 状態：答えた（オーナー 2027-01-01 20:55：a を少し形を変えて）。対戦の tiles_edit.rs のテストの直しはフィーバーが T5 の commit で入れる（対戦は game.log 19:31 で了解済み）。例の効果を決め打ちにせず、(1) EFFECTS の中で made が偽の効果を番号の小さい順に 1 つ選び、その効果の編集が「invalid rules: tiles.set: effect <番号> is not supported yet」で断られることを確かめる、(2) made が偽の効果がもうない時は (1) を行わない（そのことをテストの中に 1 行書く）、(3) 表の外の番号（99）の編集が unknown effect の断り（`effect 99 is not known`）で断られることも確かめる。直した後、今の main（効果 3 が made でない形）と T5 の形（効果 3 が made）の両方で通ることを確かめる。main に入ったら game.log に kind=merged で書く。T5 は学習の NOT_OBSERVED の了解（learn.log 2027-01-01 18:49）の後に送り、T4e-ii はその後に分けて送る
+
 ## 対戦
 
 ### Q-対戦-8：tiles.set（牌の設定の新しい形の卓）を詳細設定のカタログに出す形と、RELATIONS の tiles.set の 9 行の作り直し方（2026-12-31 16:10 JST）
