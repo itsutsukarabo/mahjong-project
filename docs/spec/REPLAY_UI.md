@@ -410,6 +410,13 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
 
 - 2026-11-28、Windows の Chromium（headless、学習が GPU を使っているので `--disable-gpu`＝ソフトウェアの描画）。実機のスマホは**未実測**
 
+### 10.1 3D の卓の測りの頁と、2D／3D を決める所（第三段階の S8、オーナー 2027-01-02 18:25 の答え b）
+- `bench3d.html`（`src/bench3d.ts`）：決まった卓（3 席・河・伏せた暗槓・抜いた牌）を `@mj/render-3d` の `mountGL` で `?s=` 秒（既定 30）描き続け、終わると 1 行を出す（`#out` と console。`body[data-bench=done]`）：`bench3d v1 | gpu=<UNMASKED_RENDERER> | screen=<w>x<h>@<dpr> | seconds=<秒> | frames=<数> | median_ms=<中央> | p95_ms=<95% 点> | dropped=<中央の 1.5 倍を越えたコマ>`。WebGL が使えなければ `webgl=none` の 1 行。推奨の端末の表を決めるための物で、オーナーが手元の端末で LAN の中だけで開く（30 秒 × 3 回）
+- 決める所：`@mj/render-3d` の `device.ts`。`decideView({ chosen, gpu })`：利用者の選び（`rememberedView`・`rememberView`、localStorage の `mj.view3d.choice`）が先、なければ GPU の名前の表 `RECOMMENDED_GPUS`（名前に含まれれば表にある、大文字・小文字を問わない）にあれば 3D、ない・見分けられなければ 2D と `VIEW_NOTICE` の 1 行
+- 表は初めは空（どの端末も 2D で開き、選べば 3D）。足すのはオーナーが測った後（1/5 以降）で、推測で先に埋めない。iPhone の Safari は表に入れない。今の既定（2D）は変えず、3D を既定にするかは S8 で決める
+- 画面につなぐ所（対戦の `game.html` の開き方・設定の窓の 2D／3D の欄）は対戦の持ち物で、game.log で頼む
+- 手元の測り（1/2、Windows の Chromium headless・SwiftShader、`bench3d.spec.ts` の `s=1`）：`frames=57 | median_ms=16.70 | p95_ms=16.80 | dropped=1`。ソフトウェアの描画なので表の判断には使わない
+
 ## 11. 決めたこと（参考にした挙動の範囲で、Claude Code が決めた）
 - 三麻の空いた席：§3.3
 - 縦画面の配置：§3.2（他家は上に1席1段、回さない）

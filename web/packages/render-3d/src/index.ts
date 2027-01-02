@@ -4,4 +4,5 @@ export { FRAMES_3D, type Frame, TILE, type Vec3, centerFrame, nukiFrame, riverFr
 export { type Layout3D, type Tile3D, anchors3d, frameQuad, layoutTable, tileQuad } from "./layout";
 export { GAME_ROWS_3D, SHARED_ROWS_3D, rows3d } from "./rows";
 export { type Screen3D, render3D } from "./screen";
+export { type BenchResult, type GpuProbe, RECOMMENDED_GPUS, VIEW_KEY, VIEW_NOTICE, type View, type ViewDecision, benchLine, benchSummary, decideView, detectGpu, gpuListed, gpuName, rememberView, rememberedView } from "./device";
 export { COLORS_3D, type GL3D, type Scene3D, type TileMeta, buildScene, canUseWebGL, mountGL, projectThree, threeCamera } from "./gl";
