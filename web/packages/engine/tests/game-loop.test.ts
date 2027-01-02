@@ -357,6 +357,23 @@ const flat: PolicyModel = {
 };
 const sampler = () => new OnnxOpponent(flat, "sample", action_name, new Timing());
 
+describe("the shout phase of the lines sent (owner 2027-01-02 15:35, the 2nd: the waits per action)", () => {
+  it("a game alone: after a line with a shout, the next update waits for its phase in the table; without the table it goes on at once, with the same log", async () => {
+    const bare: Pacing = { afterDiscard: [0, 0], turn: [0, 0], replacement: [0, 0] };
+    const shout = { chi: 700, pon: 700, kan: 700, kita: 700, reach: 700 };
+    const called = ["chi", "pon", "daiminkan", "ankan", "kakan", "kita", "reach"];
+    // 人に選択肢を送った update の後は、人が答えるまで（人は演出の間に選んでよく、自分の行動はすぐ返る）。見るのは選択肢のない update の後
+    const gapsOf = (posts: Post[]) => posts.slice(0, -1).flatMap((p, i) => (p.u.choices === null && p.u.events.some((e) => called.includes(String(e.type))) ? [posts[i + 1]!.t - p.t] : []));
+    const a = await play({ seed: 4, pacing: { ...bare, shout } });
+    const g = gapsOf(a.posts);
+    expect(g.length).toBeGreaterThan(0);
+    for (const v of g) expect(v).toBeGreaterThanOrEqual(700);
+    const b = await play({ seed: 4, pacing: { ...bare, shout: false } });
+    expect(b.log).toBe(a.log);
+    expect(gapsOf(b.posts).filter((v) => v > 0)).toEqual([]);
+  });
+});
+
 describe("the log (determinism)", () => {
   it("does not depend on the waits, and sampling opponents follow the game seed", async () => {
     const logs = new Set<string>();

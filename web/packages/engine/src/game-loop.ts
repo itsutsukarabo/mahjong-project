@@ -155,7 +155,7 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
         // 窓の間は数えない：次の選択肢は窓の後から
         if (u.choices !== null) capAt = clock.now() + SHOWN_SLACK_MS;
       }
-      pacer.sent(step.wait);
+      pacer.sent(step.wait, u.events);
     }
     const at = s.decision_number();
     const where = position(s);

@@ -192,7 +192,7 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
         for (const a of asked.values()) a.capAt = clock.now() + SHOWN_SLACK_MS;
         if (over) return;
       }
-      pacer.sent(step.wait);
+      pacer.sent(step.wait, out[0]?.u.events ?? []);
     }
 
     const at = s.decision_number();

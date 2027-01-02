@@ -339,6 +339,55 @@ describe("answers", () => {
   }, 60_000);
 });
 
+describe("the shout phase of the lines sent (owner 2027-01-02 15:35, the 2nd: the waits per action)", () => {
+  // 乱数の待ちを 0 にして、送った行の発声の演出の長さ（表）だけで待つ形にする。表は @mj/table-model の SHOUT_PHASE_MS の代わり（テストで替える）
+  const bare: Pacing = { afterDiscard: [0, 0], turn: [0, 0], replacement: [0, 0], win: 0 };
+  const shout = { chi: 700, pon: 700, kan: 700, kita: 700, reach: 700 };
+  /** 発声のある行を送った後、次の update までの間（ms）と、その行の種類 */
+  const gaps = (p: Play, seat: number) => {
+    const us = p.updates(seat);
+    return us.slice(0, -1).flatMap((u, i) => {
+      const kinds = u.events.map((e) => String(e.type)).filter((t) => ["chi", "pon", "daiminkan", "ankan", "kakan", "kita", "reach"].includes(t));
+      return kinds.length ? [{ kinds, gap: us[i + 1]!.t - u.t }] : [];
+    });
+  };
+
+  it("after a line with a shout (pon, kita, reach…), nothing more is sent to anybody until its phase in the table is over; without the table the same lines go on at once", async () => {
+    const seats = [0, 1];
+    const p = await play({ seed: 3, seats, pacing: { ...bare, shout } });
+    const g = gaps(p, 0);
+    // 北抜き・ポン・加槓のある局（種 3。なければ、この確かめが空回りしている）
+    expect(g.flatMap((x) => x.kinds)).toEqual(expect.arrayContaining(["kita", "pon", "kakan"]));
+    for (const x of g) expect(x.gap, JSON.stringify(x.kinds)).toBeGreaterThanOrEqual(700);
+    // 同じ種・同じ答えで、表なし（shout: false）なら、同じ行がすぐ続く（待ちは演出の分だけだった）。牌譜は同じ
+    const q = await play({ seed: 3, seats, pacing: { ...bare, shout: false } });
+    expect(q.log).toBe(p.log);
+    expect(gaps(q, 0).filter((x) => x.gap > 0)).toEqual([]);
+  });
+
+  it("the wait is the longer of the random wait and the phase, and the random number is drawn all the same", () => {
+    let drawn = 0;
+    const clock = new VirtualClock();
+    const pacer = new Pacer({ afterDiscard: [400, 400], turn: [300, 300], replacement: [250, 250], shout }, clock, () => (drawn++, 0));
+    pacer.sent("turn", [{ type: "pon", actor: 1 }]);
+    expect(pacer.left()).toBe(700);
+    pacer.sent("discard", [{ type: "dahai", actor: 1 }]);
+    expect(pacer.left()).toBe(400);
+    pacer.sent("replacement", [{ type: "kita", actor: 0 }]);
+    expect(pacer.left()).toBe(700);
+    expect(drawn).toBe(3);
+    // 表にない行・演出なし（anim: false、テスト）・待ちなし（NO_PACING の shout: false）は、今までの乱数の待ちだけ
+    pacer.sent("turn", [{ type: "tsumo", actor: 1 }]);
+    expect(pacer.left()).toBe(300);
+    const quiet = new Pacer({ afterDiscard: [400, 400], turn: [300, 300], replacement: [250, 250], shout, anim: false }, clock, () => 0);
+    quiet.sent("turn", [{ type: "pon", actor: 1 }]);
+    expect(quiet.left()).toBe(300);
+    const none = new Pacer(NO_PACING, clock, () => 0);
+    none.sent("turn", [{ type: "pon", actor: 1 }]);
+    expect(none.left()).toBeNull();
+  });
+});
+
 describe("the AI's thinking and the waits (GAME_UI 10.2.19)", () => {
   // 待ちを同じ長さに決めて、AI の考える時間だけを変える
   const FIXED: Pacing = { afterDiscard: [400, 400], turn: [300, 300], replacement: [400, 400] };
