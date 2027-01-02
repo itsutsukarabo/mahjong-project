@@ -119,7 +119,7 @@ function draw(animate = false, opening = false): void {
   const cues = before ? cuesBetween(model.previous, v, { hidden: (x) => hide && x !== seat, seed: hideSeed, use: model.drawnUse }) : null;
   // 和了の発声を見せる演出フェーズ：表の長さだけ点数の窓を出さず、終わったら窓を出して描き直す（REPLAY_UI §5.2）
   const rk = resultKey(v);
-  const phaseMs = cues ? shoutPhaseMs(cues.shout?.kind) : 0;
+  const phaseMs = cues ? shoutPhaseMs(cues.shout) : 0;
   if (rk !== null && rk !== closedResult && phaseMs > 0 && !phase.active(rk, t0)) {
     phase.start(rk, phaseMs, t0);
     if (phaseTimer !== null) window.clearTimeout(phaseTimer);

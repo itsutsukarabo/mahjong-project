@@ -1077,7 +1077,7 @@ function startPhase(animate: boolean): void {
   const rk = resultKey();
   if (rk === null || rk === closedResult) return;
   const now = performance.now();
-  const ms = shoutPhaseMs(cuesBetween(model.previous, model.view, { use: model.drawnUse }).shout?.kind);
+  const ms = shoutPhaseMs(cuesBetween(model.previous, model.view, { use: model.drawnUse }).shout);
   if (ms <= 0 || phase.active(rk, now)) return;
   phase.start(rk, ms, now);
   if (phaseTimer !== null) window.clearTimeout(phaseTimer);

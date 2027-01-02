@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import init, { GameSession, action_name } from "../pkg/mj_wasm.js";
 import { type Engine, type LoopIo, MOVE_MS, SHOWN_SLACK_MS, asHuman, runGame } from "../src/game-loop";
+import { rowPhaseMs } from "@mj/table-model";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "../src/game-protocol";
 import { OnnxOpponent, type Opponent, type PolicyModel, RuleBotOpponent, Timing } from "../src/opponent";
 import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, REPLACEMENT_MS, cryptoRandom, realClock } from "../src/pacing";
@@ -230,6 +231,11 @@ describe("the waits (GAME_UI 9.7)", () => {
     expect(checked).toBeGreaterThan(5);
   }, 60_000);
 
+  // 抜き・槓の後の決まった間：REPLACEMENT_MS と、送った行の演出の長さ（@mj/table-model の表から引く。2da0ba5d の Pacer の決まり）の長い方。
+  // 数は書かずに表から引く（対戦 2027-01-02 18:27 の了解、演出の待ちの表をアクションごとにした時の直し）
+  const pauseOf = (u: GameUpdate) => Math.max(REPLACEMENT_MS, ...u.events.map((e) => rowPhaseMs(e as unknown as Record<string, unknown>)));
+  const LONGEST_PAUSE = Math.max(REPLACEMENT_MS, ...["kita", "ankan", "kakan"].map((type) => rowPhaseMs({ type })));
+
   it("after the human's own nuki or kan: shown at once, then the same fixed pause whether or not an opponent could win on it", async () => {
     // 相手がロンできる種（まれなので決めておく。外れたら game.rs の MJ_SCAN_NUKI=1 で探し直す）と、ふつうの種
     const CAN_WIN: [number, Policy][] = [...[1124, 10290].map((s): [number, Policy] => [s, prefer("kita")]), ...[1755, 2117, 5764].map((s): [number, Policy] => [s, prefer("kakan", "ankan", "kita", "pon")])];
@@ -249,7 +255,8 @@ describe("the waits (GAME_UI 9.7)", () => {
           expect(p.t - r.posts[i - 1]!.t).toBe(700);
           out.kinds.add(e.type);
           if (p.opponentsAsked) out.canKinds.add(e.type);
-          (p.opponentsAsked ? out.can : out.cannot).push(r.posts[i + 1]!.t - p.t);
+          // 決まった間（pauseOf）との差
+          (p.opponentsAsked ? out.can : out.cannot).push(r.posts[i + 1]!.t - p.t - pauseOf(p.u));
         });
       }
       return out;
@@ -261,12 +268,12 @@ describe("the waits (GAME_UI 9.7)", () => {
     expect(a.cannot.length).toBeGreaterThan(30);
     expect([...a.canKinds].sort()).toEqual(["kakan", "kita"]);
     expect([...a.kinds].sort()).toEqual(["ankan", "kakan", "kita"]);
-    for (const v of [...a.can, ...a.cannot]) expect(v).toBeCloseTo(REPLACEMENT_MS, 6);
+    for (const v of [...a.can, ...a.cannot]) expect(v).toBeCloseTo(0, 6);
     expect(a.late).toBe(0);
     // 推論がこの間より長ければ、延びて分かる：late に残る
-    const b = await run(() => 280);
-    expect(Math.min(...b.can)).toBeGreaterThan(REPLACEMENT_MS);
-    for (const v of b.cannot) expect(v).toBeCloseTo(REPLACEMENT_MS, 6);
+    const b = await run(() => LONGEST_PAUSE + 30);
+    expect(Math.min(...b.can)).toBeGreaterThan(0);
+    for (const v of b.cannot) expect(v).toBeCloseTo(0, 6);
     expect(b.late).toBeGreaterThanOrEqual(b.can.length);
   }, 120_000);
 
@@ -284,10 +291,10 @@ describe("the waits (GAME_UI 9.7)", () => {
     expect(pulls.length).toBeGreaterThan(0);
     for (const i of pulls) {
       const p = r.posts[i]!;
-      // 聞かずに抜く：選択肢も判断の番号もなく、ツモの行と一緒に届く。次（嶺上のツモ）までは人の抜きと同じ 0.25 秒
+      // 聞かずに抜く：選択肢も判断の番号もなく、ツモの行と一緒に届く。次（嶺上のツモ）までは人の抜きと同じ決まった間（pauseOf）
       expect([p.u.choices, p.u.decision ?? null]).toEqual([null, null]);
       expect(p.u.events.map((e) => e.type).slice(-2)).toEqual(["tsumo", "kita"]);
-      expect(r.posts[i + 1]!.t - p.t).toBeCloseTo(REPLACEMENT_MS, 6);
+      expect(r.posts[i + 1]!.t - p.t).toBeCloseTo(pauseOf(p.u), 6);
     }
     // 立直の後の人の判断は 0（行動は台本の立直まで）
     expect(r.posts.slice(reached + 1).filter((p) => p.u.choices !== null)).toEqual([]);
@@ -322,7 +329,7 @@ describe("the waits (GAME_UI 9.7)", () => {
         const e = last(p.u);
         if (e.type !== "kita" || e.actor !== r.human) return;
         // 抜きはいつも update の最後で、次（嶺上のツモ）までは決まった間
-        expect(r.posts[i + 1]!.t - p.t).toBeCloseTo(REPLACEMENT_MS, 6);
+        expect(r.posts[i + 1]!.t - p.t).toBeCloseTo(pauseOf(p.u), 6);
         // 続けて抜く途中は、選択肢を出さずに次の抜きがすぐ来る
         const next = r.posts[i + 1]!;
         const after = r.posts[i + 2];

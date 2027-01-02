@@ -13,6 +13,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { SHOUT_PHASE_MS } from "../../../packages/table-model/src/shout-phase";
 
 const LOGS: [string, string | null][] = [
   ["fixtures/sample.mjlog.jsonl", "fixtures/sample.annot.jsonl"],
@@ -198,7 +199,7 @@ test("animations run when enabled and nothing animates when disabled", async ({ 
 });
 
 test("after a hora, the shout shows and the result window waits for the shout phase (SHOUT_PHASE_MS)", async ({ page }) => {
-  // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロン・ツモは 500 ms。REPLAY_UI §5.2）：1 手進んで和了の行に来たら、発声を出し、
+  // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロン・ツモは 1000 ms〔オーナー 2027-01-02 15:35〕。REPLAY_UI §5.2）：1 手進んで和了の行に来たら、発声を出し、
   // その長さだけ点数の窓を出さない。時計を止めて、窓の前と後を見る
   // install だけでは時計が本当の時間で進む（配信の同じテストが CI で落ちた。run 52936509484）。1 手進める前に止める
   await page.clock.install({ time: new Date("2026-12-31T00:00:00Z") });
@@ -209,8 +210,12 @@ test("after a hora, the shout shows and the result window waits for the shout ph
   const shout = page.locator(".shout");
   await expect(shout).toHaveCount(1);
   expect(await shout.getAttribute("class")).toMatch(/shout-(ron|tsumo)/);
+  // 待つのは表の長さ（ロン・ツモは同じ長さ）。表の長さの 50 ms 前はまだ窓がなく、50 ms 後に出る
+  const ms = SHOUT_PHASE_MS.ron!;
+  expect(SHOUT_PHASE_MS.tsumo).toBe(ms);
+  expect(ms).toBe(1000);
   await expect(page.locator("[data-part=result]")).toHaveCount(0);
-  await page.clock.runFor(450);
+  await page.clock.runFor(ms - 50);
   await expect(page.locator("[data-part=result]")).toHaveCount(0);
   await page.clock.runFor(100);
   await expect(page.locator("[data-part=result]")).toBeVisible();

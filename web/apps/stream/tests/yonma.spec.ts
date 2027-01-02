@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "./fixture";
 import { testPort } from "./ports";
+import { SHOUT_PHASE_MS } from "../../../packages/table-model/src/shout-phase";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -107,7 +108,7 @@ test("the replay controls fold by the free width only: open at 1920×1080 on a t
 
 for (const layout of ["", "&layout=fixed"])
   test(`after a hora the shout shows and the result window waits for the shout phase (SHOUT_PHASE_MS)${layout ? " (fixed layout)" : ""}`, async ({ page }, info) => {
-    // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロンは 500 ms。REPLAY_UI §5.2）：同時のロンの 1 人目（111）に 1 手進んで来たら、
+    // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロンは 1000 ms〔オーナー 2027-01-02 15:35〕。REPLAY_UI §5.2）：同時のロンの 1 人目（111）に 1 手進んで来たら、
     // 発声を出し、その長さだけ点数の窓を出さない。2 人目（112）も同じ。時計を止めて前と後を見る
     test.skip(info.project.name !== "stream", "大きさはこのテストの中で変える");
     // install だけでは時計が本当の時間で進む（CI の遅い時に、確かめの間に 500 ms を越えた。run 52936509484）。1 手進める前に止める
@@ -122,7 +123,7 @@ for (const layout of ["", "&layout=fixed"])
       await page.evaluate(({ n, k }) => window.__stream.stepTo(n, k), { n, k: DOUBLE.kyoku });
       await expect(page.locator(".shout.shout-ron")).toHaveCount(1);
       await expect(win).toHaveCount(0);
-      await page.clock.runFor(450);
+      await page.clock.runFor(SHOUT_PHASE_MS.ron! - 50);
       await expect(win).toHaveCount(0);
       await page.clock.runFor(100);
       await expect(win.locator(".result-hora")).toHaveCount(n - DOUBLE.event + 2);

@@ -213,10 +213,10 @@ describe("the windows of a game alone", () => {
   it("the plan of a window alone: the same show as online; the kyoku's end waits for OK; a fever win that goes on and the first of two rons have 2 s", () => {
     const fever = { type: "hora", continues: true, ura_indicators: ["1p"], alice_flipped: [] };
     const end = { type: "hora", continues: false, ura_indicators: [] };
-    // 演出フェーズ：和了（ここは actor も target もない行なのでロン）は表の 500 ms、流局と演出なし（テスト）は 0
-    expect(soloWindowOf(fever, false)).toEqual({ phaseMs: 500, showMs: showMs(showInputOf(fever)), closeMs: 2000 });
-    expect(soloWindowOf(end, true)).toEqual({ phaseMs: 500, showMs: 600, closeMs: 2000 });
-    expect(soloWindowOf(end, false)).toEqual({ phaseMs: 500, showMs: 600, closeMs: null });
+    // 演出フェーズ：和了（ここは actor も target もない行なのでロン）は表の 1000 ms（オーナー 2027-01-02 15:35。前は 500 ms）、流局と演出なし（テスト）は 0
+    expect(soloWindowOf(fever, false)).toEqual({ phaseMs: 1000, showMs: showMs(showInputOf(fever)), closeMs: 2000 });
+    expect(soloWindowOf(end, true)).toEqual({ phaseMs: 1000, showMs: 600, closeMs: 2000 });
+    expect(soloWindowOf(end, false)).toEqual({ phaseMs: 1000, showMs: 600, closeMs: null });
     expect(soloWindowOf({ type: "ryukyoku" }, false)).toEqual({ phaseMs: 0, showMs: 0, closeMs: null });
     expect(soloWindowOf(fever, false, { anim: false, gapMs: 600000 })).toEqual({ phaseMs: 0, showMs: 0, closeMs: 600000 });
     expect(windowOf(fever, false).showMs).toBe(soloWindowOf(fever, false).showMs);
@@ -339,9 +339,10 @@ describe("the windows of a table with people", () => {
 // 窓を開ける。窓の OK を待つ時間・局が続くフィーバーの和了のめくり直し（窓の演出）は、その後から。ほかの待ちは変えない
 describe("the shout phase before a window (owner 2026-12-31)", () => {
   const T = [0, 1, 2];
-  it("the length is read from the table: a win is 500 ms (ron and tsumo), a draw 0, and nothing with the show off", () => {
-    expect(phaseMsOf({ type: "hora", actor: 1, target: 0 })).toBe(500);
-    expect(phaseMsOf({ type: "hora", actor: 1, target: 1 })).toBe(500);
+  // 和了は 1000 ms（アクションごとの既定の値、オーナー 2027-01-02 15:35。前は 500 ms）
+  it("the length is read from the table: a win is 1000 ms (ron and tsumo), a draw 0, and nothing with the show off", () => {
+    expect(phaseMsOf({ type: "hora", actor: 1, target: 0 })).toBe(1000);
+    expect(phaseMsOf({ type: "hora", actor: 1, target: 1 })).toBe(1000);
     expect(phaseMsOf({ type: "ryukyoku" })).toBe(0);
     expect(phaseMsOf({ type: "hora", actor: 1, target: 0 }, { anim: false })).toBe(0);
     expect(phaseMsOf({ type: "hora", actor: 1, target: 0 }, { phase: { ron: 1200 } })).toBe(1200);
