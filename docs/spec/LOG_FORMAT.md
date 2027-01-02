@@ -14,6 +14,7 @@
 | 0.8 | **フィーバーのルールの牌譜だけ**（2026-12-16、オーナー。FEVER_RULES_PLAN §19）。任意の欄を 1 つ足した：`reach.fever`（「フィーバーリーチ」の宣言の印、§4.7）。ほかは 0.7 と同じで、0.7 の牌譜も読める。注釈の任意の欄 `fever_reaches`（§6）も同じ時に足した。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のままで、1 バイトも変わらない |
 | 0.9 | **フィーバーのルールの牌譜だけ**（2026-12-18、オーナー。RULES_SOURCE_FEVER §6）。任意の欄を 1 つ足した：`kita.fever`（立直の後の抜きでフィーバーに入る・ダブルに上がる印、§4.7。ルールのキー `fever.promote_on_kita`）。ほかは 0.8 と同じで、0.7・0.8 の牌譜も読める（その頃のルールには `fever.promote_on_kita` などのキーがなく、ない＝前の動きとして打ち直せる）。卓の状態の欄 `hand_open`・`tsumo_hora`（§4.7）も同じ時に足した。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のままで、1 バイトも変わらない |
 | 1.0 | **牌の設定の新しい形（`rules.tiles.set` が空でない）の牌譜だけ**（2027-01-01 から新しいアリス `alice.on_*` の牌譜も。祝儀の種類 `alice_hit`、§4.5）（2026-12-31、オーナー。Q-フィーバー-8 の答え、段 2 の T4、CUSTOM_TILES_PLAN §12）。銀 `v`・金 `g` と、どの種類にも付く赤・虹の表記（§3）、`tiles.set`（§4.3）、祝儀の内訳 `tile`・`tile_mul`・`score_digit` と欄 `pai`・`mul`・`score`・`digit`（§4.5）、役 `TileDora`（§4.1 の `hora.yaku`）。今の 8 つのプリセットの牌譜は `"0.6"`・`"0.9"` のままで、1 バイトも変わらない |
+| 1.1 | **スピードアップモードの卓（`rules.speed.enabled = true`）の牌譜だけ**（2027-01-02、オーナー。Q-フィーバー-31 の答え・mahjong-plans の SPEEDUP_MODE_DESIGN_FEVER §7）。新しい行 `yokoku`（予告牌を取り置いた時、鳴きの行の直後）と `tsumo.yokoku`（予告牌のツモ）（§4.1・§4.8）。打牌の窓を並べて進めるので、イベントの並びが今の卓と違うことがある（`dahai` → 次の人の `tsumo` → `pon` → `yokoku`）。牌の設定・フィーバーの卓でも、スピードアップモードならこの版。今の 8 つのプリセットの牌譜は今の版のままで、1 バイトも変わらない |
 | 0.4 | v0.3 の「局進行の実装に合わせた追加」（`hora.pao`、役満の `{id, yakuman}`、`melds` に暗槓、`ryukyoku.actor`、`game_end.settlement`・`tobi`）をオーナーが承認した（D-028）。**ルールの変更に合わせた追加**：後めくりのカンドラを打牌が通った後にめくるルール（`rules.dora.kan_dora_timing = "ankan_immediate_after_pass"`）での `dora` の位置（§4.1。打牌がロンされたら `dora` は出ない）／天和で和了牌を選ぶルール（`rules.yakuman.tenhou_win_tile = "best"`）では `hora.pai` が直前の `tsumo` の牌と違うことがある／`rules` に足したキー（`yakuman.pao_scope`・`pao_honba`・`pao_tsumo_honba`・`tenhou_win_tile`、`draws.keishiki_tenpai` は真偽値から文字列に） |
 
 ---
@@ -47,8 +48,9 @@
 - 席：`actor`/`target`/`seat` は**絶対席番号** `0..num_players-1`（席 0 = 起家）。点数・祝儀の配列は絶対席番号順
 
 ### 3.1 版（`game_start.format_version`）
-- **書く版**：牌の設定の新しい形（`rules.tiles.set` が空でない）と、新しいアリス（`rules.alice.on_riichi`・`on_closed`・`on_open` のどれかが `none` でない。2027-01-01、段 2 の T5）の牌譜は `"1.0"`（2026-12-31、Q-フィーバー-8。フィーバーのキーを一緒に書いても 1.0）。ほかは、フィーバーのルールの牌譜は `"0.9"`、ほかは `"0.6"`（今の 8 つのプリセットは tiles.set が空なので、今の版のまま）。フィーバーのルールとは、`fever.trigger_sevens > 0` か `fever.trigger_nuki` が空でない（発動の条件がある）、`tiles.manzu = "ones_sevens_fi_ba"`、`tiles.rainbow_sevens` が 1 枚以上、`alice.enabled = true` のどれかに当たるもの（フィ萬・バ萬・虹・アリスだけを使う試しのルールも含む）。決めるのは `mj_log` の 1 か所（`format_version_for`）
+- **書く版**：スピードアップモードの卓（`rules.speed.enabled = true`）の牌譜は `"1.1"`（2027-01-02、Q-フィーバー-31。牌の設定・フィーバーの卓でも 1.1）。ほかは、牌の設定の新しい形（`rules.tiles.set` が空でない）と、新しいアリス（`rules.alice.on_riichi`・`on_closed`・`on_open` のどれかが `none` でない。2027-01-01、段 2 の T5）の牌譜は `"1.0"`（2026-12-31、Q-フィーバー-8。フィーバーのキーを一緒に書いても 1.0）。ほかは、フィーバーのルールの牌譜は `"0.9"`、ほかは `"0.6"`（今の 8 つのプリセットは tiles.set が空なので、今の版のまま）。フィーバーのルールとは、`fever.trigger_sevens > 0` か `fever.trigger_nuki` が空でない（発動の条件がある）、`tiles.manzu = "ones_sevens_fi_ba"`、`tiles.rainbow_sevens` が 1 枚以上、`alice.enabled = true` のどれかに当たるもの（フィ萬・バ萬・虹・アリスだけを使う試しのルールも含む）。決めるのは `mj_log` の 1 か所（`format_version_for`）
 - **読む版**：`"0.1"`〜`"0.9"` と `"1.0"`。`"1.0"` なのに新しい形でない牌譜と、新しい形なのに `"1.0"` でない牌譜は、どちらも断る。再生・対戦の画面は、牌譜を mj-wasm（`mj-log`）で読むので、版の読み分けは `mj_log::check_version` の 1 か所（テスト `crates/mj-log/tests/t4_set_log.rs`）。フィーバーのルールの牌譜は `"0.7"`・`"0.8"`・`"0.9"`（0.7 には宣言の印 `reach.fever` がないので、フィーバーになる立直かは `reach_accepted` まで分からない。0.7・0.8 には `kita.fever` がなく、あれば断る）。知らない版の牌譜は、版の番号を書いた文で断る（黙って欄を捨てない）。`mj-log` の検査・再生・変換（redact）・卓の再生が見る。欄のない入力は 0.6 とみなす
+- **読む版（スピードアップモード）**：`"1.1"` も読む。`"1.1"` なのにスピードアップモードでない牌譜と、スピードアップモードなのに `"1.1"` でない牌譜は、どちらも断る（`mj_log::check_version`）。行 `yokoku`・`tsumo.yokoku` はスピードアップモードの卓の牌譜にだけあってよい（`validate_full`）
 - **ルールと版が合わない牌譜は断る**：フィーバーのルールなのに 0.6 以前と書いてあるもの（0.7 より前に試しで作った牌譜。フィ萬が `3m`、虹 7 が `7mR` だった）は読み替えない。フィーバーのルールでないのに `"0.7"`・`"0.8"`・`"0.9"` と書いてあるものも断る
 
 ## 4. イベント
@@ -58,8 +60,9 @@
 |---|---|
 | `game_start` | `format_version`（`"0.6"`、フィーバーのルールなら `"0.9"`。§3.1）, `visibility`, `engine{name,version,git}`, `rules`（§4.3）, `seed{game_seed, rng}`, `players[{seat,name}]`, `standins`（任意。人の席を代わりの打ち手が打った所があるときだけ、下の注。古い牌譜では `standin`） |
 | `kyoku_start` | `bakaze`, `kyoku`(1〜), `honba`, `kyotaku`, `oya`, `scores`, `dora_indicator`, `tehais`（席ごと13枚・整列済み）, `wall`（§4.2）, `wall_salt`, `wall_commit` |
-| `tsumo` | `actor`, `pai`, `rinshan`（省略時 false。槓・北抜きの補充） |
+| `tsumo` | `actor`, `pai`, `rinshan`（省略時 false。槓・北抜きの補充）, `yokoku`（v1.1。予告牌を引いた時だけ true、§4.8） |
 | `dahai` | `actor`, `pai`, `tsumogiri` |
+| `yokoku` | `actor`（予告牌を持つ席）, `pai`（予告牌）, `seen`（その人がもうツモって見ていた牌か）。v1.1、スピードアップモードの卓だけ（§4.8） |
 | `reach` / `reach_accepted` | `actor`（accepted は `scores`, `kyotaku` も。フィーバーになる立直の宣言なら reach に `fever`〔v0.8〕、フィーバーに入ったら accepted に `fever`〔v0.7〕、§4.7） |
 | `chi` / `pon` / `daiminkan` | `actor`, `target`, `pai`, `consumed` |
 | `ankan` | `actor`, `consumed`, `tsumogiri`（v0.6） |
@@ -231,6 +234,17 @@
 - **通信が切れて戻った時の卓の状態**：対戦のサーバーの `resume`（`web/apps/game-server/src/match.ts`）は、その席の視点の牌譜の行から `mj_log::view::Replay` で卓の状態を作り直す（`crates/mj-wasm/src/game.rs` の `update`）ので、上の欄（`fever_reach`・`fever`・`tsumogiri_only`・`hand_open`・`tsumo_hora`）は途中から入っても同じ値になる。欄を足すときは、牌譜の行から作れる形に限る（画面の側に別の状態を持たない）
 - 例：`{"type":"reach","actor":1,"fever":{"double":false}}`、`{"type":"reach_accepted","actor":1,"scores":[0,-1,0],"kyotaku":1,"fever":{"double":false}}`（共通の欄は省略。数字は形の例）
 
+### 4.8 スピードアップモードの行（v1.1、2027-01-02）
+
+スピードアップモード（`rules.speed.enabled = true`。決まりは mahjong-plans の SPEEDUP_MODE_DESIGN_FEVER）の卓だけ。今の卓の牌譜には、どちらの行・欄も出ない。
+
+- **`yokoku`**：打牌への鳴きが通り、次の人 Y の次のツモの牌を予告牌にした時（1 人 1 枚まで）。鳴きの行（`pon`・`chi`・`daiminkan`）の直後に入る。`seen = true` は Y がもうツモっていた牌（その前の Y の `tsumo` の牌。Y の手から外れる。山は動かない）、`seen = false` は山の次の牌（ここで山から 1 枚減る。王牌は残す）。大明槓なら、その後に嶺上の `tsumo` が続く
+- **`tsumo.yokoku = true`**：Y の次の通常のツモで予告牌を引いた（山から引かない。`pai` は `yokoku.pai` と同じ）。予告牌を持つ席は、通常のツモで山から引かない。嶺上のツモでは使わない。局が終われば、残った予告牌は使わない
+- **海底・河底・局の終わり**：山の残りが 0 で、次にツモる人が予告牌を持っていない時（持っていれば、その人のツモ・打牌は海底・河底でない）
+- **並び**：並べて進める打牌では、次の人のツモが鳴き・ロンより先に入ることがある（`dahai` → `tsumo` → `pon` → `yokoku`（`seen: true`）、`dahai` → `tsumo` → `hora`）。いったん受け付けて取り消した鳴きは行にしない
+- **再生**（`replay_strict`）：イベントの並びから受け付けの列（`Kyoku::submit`）を作り直して、同じ並びになることを見る。注釈の `event_idx` は、打牌への応答ならその打牌の窓（打牌、後めくりの `dora` があればその `dora`）、先にツモった次の人の手番ならその `tsumo`
+- 例：`{"type":"pon","actor":2,"target":0,"pai":"C","consumed":["C","C"]}`、`{"type":"yokoku","actor":1,"pai":"1p","seen":true}`、…、`{"type":"tsumo","actor":1,"pai":"1p","yokoku":true}`（共通の欄は省略）
+
 ## 5. 全情報版・席視点版・公開情報版
 | 版 | `game_start.visibility` | 用途 |
 |---|---|---|
@@ -248,6 +262,7 @@
 | `kyoku_start` | `tehais[i]` | i ≠ N は13個の `"?"` | 全員13個の `"?"` |
 | `kyoku_start` | `wall`, `wall_salt` | 削除 | 削除 |
 | `tsumo` | `pai` | `actor` ≠ N なら `"?"` | `"?"` |
+| `yokoku` | `pai` | `actor` ≠ N なら `"?"` | `"?"` |
 | `ankan` | `consumed` | `log_visibility.ankan = "closed"` かつ `actor` ≠ N なら4個の `"?"` | `closed` なら4個の `"?"` |
 | `ryukyoku` | `hands` | §4.4 | §4.4 |
 

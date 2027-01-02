@@ -41,6 +41,8 @@ pub enum Body {
     KyokuStart(KyokuStart),
     Tsumo(Tsumo),
     Dahai(Dahai),
+    /// スピードアップモードの卓だけ（版 1.1、LOG_FORMAT §4.x）
+    Yokoku(Yokoku),
     Reach(Reach),
     ReachAccepted(ReachAccepted),
     Chi(Call),
@@ -161,6 +163,10 @@ pub struct Tsumo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub rinshan: Option<bool>,
+    /// 予告牌のツモ（スピードアップモードの卓だけ、予告牌を引いた時だけ `true`。版 1.1）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub yokoku: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,6 +175,16 @@ pub struct Dahai {
     pub actor: u8,
     pub pai: String,
     pub tsumogiri: bool,
+}
+
+/// 予告牌を取り置いた（スピードアップモードの卓だけ、鳴きの行の直後。版 1.1）。`pai` は席視点版・公開情報版では本人の版だけ
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+pub struct Yokoku {
+    pub actor: u8,
+    pub pai: String,
+    /// その人がもうツモって見ていた牌か（`true` なら、その前の `tsumo` の牌が手から外れる）
+    pub seen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -377,11 +377,24 @@ impl Replay {
                     merge_drawn(s);
                     s.drawn = Some(t.pai.clone());
                     let rinshan = t.rinshan == Some(true);
-                    wall.draw(rinshan);
+                    // 予告牌のツモは山から引かない（取り置いた時に数えた。スピードアップモードの卓だけ）
+                    if t.yokoku != Some(true) {
+                        wall.draw(rinshan);
+                    }
                     if !rinshan {
                         normal_draws += 1;
                     }
                     actor = Some(t.actor);
+                }
+                Body::Yokoku(y) => {
+                    // 予告牌を取り置いた（スピードアップモードの卓だけ）。`seen` ならツモった牌が手から外れる、そうでなければ山の次の牌
+                    let s = &mut seats[usize::from(y.actor)];
+                    if y.seen {
+                        s.drawn = None;
+                    } else {
+                        wall.draw(false);
+                    }
+                    actor = Some(y.actor);
                 }
                 Body::Dahai(d) => {
                     let a = usize::from(d.actor);
@@ -604,6 +617,7 @@ pub fn event_type(b: &Body) -> &'static str {
         Body::KyokuStart(_) => "kyoku_start",
         Body::Tsumo(_) => "tsumo",
         Body::Dahai(_) => "dahai",
+        Body::Yokoku(_) => "yokoku",
         Body::Reach(_) => "reach",
         Body::ReachAccepted(_) => "reach_accepted",
         Body::Chi(_) => "chi",

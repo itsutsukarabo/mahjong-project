@@ -245,6 +245,11 @@ impl Kyoku {
             .map(|w| w.window)
     }
 
+    /// 開いている打牌の窓の番号（打牌のイベントの番号。Y がもうツモっていても、窓が閉じるまで）。窓がなければ None
+    pub fn speed_window(&self) -> Option<u32> {
+        self.spd.win.as_deref().map(|w| w.window)
+    }
+
     /// 次の人の手番を待たせているか（いったん受け付けたロン・鳴きがある。[`Rejected::Held`]）
     pub fn turn_held(&self) -> bool {
         self.spd.win.as_deref().is_some_and(Win::held)

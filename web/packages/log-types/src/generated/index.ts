@@ -35,3 +35,4 @@ export type { TimeRules } from "./TimeRules";
 export type { Tsumo } from "./Tsumo";
 export type { Wall } from "./Wall";
 export type { YakuEntry } from "./YakuEntry";
+export type { Yokoku } from "./Yokoku";

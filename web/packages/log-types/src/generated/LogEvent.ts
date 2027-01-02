@@ -14,6 +14,7 @@ import type { Reach } from "./Reach";
 import type { ReachAccepted } from "./ReachAccepted";
 import type { Ryukyoku } from "./Ryukyoku";
 import type { Tsumo } from "./Tsumo";
+import type { Yokoku } from "./Yokoku";
 
 /**
  * 牌譜の1行（共通フィールド ＋ イベントの本体）
@@ -22,4 +23,4 @@ export type LogEvent = { game_id: string,
 /**
  * 局番号（0 始まり）。対局全体のイベントは -1
  */
-kyoku_idx: number, event_idx: number, } & ({ "type": "game_start" } & GameStart | { "type": "kyoku_start" } & KyokuStart | { "type": "tsumo" } & Tsumo | { "type": "dahai" } & Dahai | { "type": "reach" } & Reach | { "type": "reach_accepted" } & ReachAccepted | { "type": "chi" } & Call | { "type": "pon" } & Call | { "type": "daiminkan" } & Call | { "type": "ankan" } & Ankan | { "type": "kakan" } & Kakan | { "type": "kita" } & Kita | { "type": "dora" } & Dora | { "type": "hora" } & Hora | { "type": "ryukyoku" } & Ryukyoku | { "type": "kyoku_end" } & KyokuEnd | { "type": "game_end" } & GameEnd);
+kyoku_idx: number, event_idx: number, } & ({ "type": "game_start" } & GameStart | { "type": "kyoku_start" } & KyokuStart | { "type": "tsumo" } & Tsumo | { "type": "dahai" } & Dahai | { "type": "yokoku" } & Yokoku | { "type": "reach" } & Reach | { "type": "reach_accepted" } & ReachAccepted | { "type": "chi" } & Call | { "type": "pon" } & Call | { "type": "daiminkan" } & Call | { "type": "ankan" } & Ankan | { "type": "kakan" } & Kakan | { "type": "kita" } & Kita | { "type": "dora" } & Dora | { "type": "hora" } & Hora | { "type": "ryukyoku" } & Ryukyoku | { "type": "kyoku_end" } & KyokuEnd | { "type": "game_end" } & GameEnd);

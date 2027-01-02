@@ -31,9 +31,12 @@ pub const FORMAT_VERSION_FEVER_OLD: &str = "0.7";
 /// 牌の設定の新しい形（`tiles.set` が空でない）の牌譜の版（段 2 の T4、Q-フィーバー-8 の答え、オーナー 2026-12-31。LOG_FORMAT §3.1）。
 /// 銀 `v`・金 `g` と、どの種類にも付く赤・虹の表記、祝儀の内訳 `tile`・`tile_mul`・`score_digit`、役 `TileDora` が出うる
 pub const FORMAT_VERSION_SET: &str = "1.0";
+/// スピードアップモードの卓（`speed.enabled`）の牌譜の版（2027-01-02、Q-フィーバー-31 の答え・設計 §7.2。LOG_FORMAT §3.1）。
+/// 行 `yokoku` と `tsumo.yokoku` が出うる。牌の設定・フィーバーの卓でも、スピードアップモードならこの版
+pub const FORMAT_VERSION_SPEED: &str = "1.1";
 /// 読める版
-pub const KNOWN_VERSIONS: [&str; 10] = [
-    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0",
+pub const KNOWN_VERSIONS: [&str; 11] = [
+    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0", "1.1",
 ];
 pub const HIDDEN: &str = "?";
 
@@ -55,6 +58,10 @@ fn err<T>(msg: impl Into<String>) -> Result<T, LogError> {
 /// 牌譜に書く版（LOG_FORMAT §3.1、オーナー 2026-12-16・2026-12-18）：フィーバーの欄・表記が出るルール（フィーバーの発動の条件・フィ萬とバ萬・虹 7・アリス）だけ 0.9。
 /// ほかは 0.6 のまま（天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない）
 pub fn format_version_for(rules: &Rules) -> &'static str {
+    // スピードアップモードの卓は 1.1（今の 8 つのプリセットは切ってあるので、下の決め方のまま）
+    if rules.speed.enabled {
+        return FORMAT_VERSION_SPEED;
+    }
     // 新しい形の卓（tiles.set か新しいアリス alice.on_*。段 2 の T4・T5）は 1.0。今の 8 つのプリセットはどちらもないので、
     // 下の 0.6・0.9 の決め方のまま（Q-フィーバー-8 の答えの 2）
     if new_form(rules) {
@@ -82,6 +89,21 @@ fn new_form(rules: &Rules) -> bool {
 /// 読める版か、版とルールが合うかを確かめる（LOG_FORMAT §3.1）。知らない版は黙って欄を捨てずに断る
 pub fn check_version(version: &str, rules: &Rules) -> Result<(), LogError> {
     known_version(version)?;
+    // スピードアップモードの卓 ↔ 1.1（どちらか片方だけなら断る）
+    match (rules.speed.enabled, version == FORMAT_VERSION_SPEED) {
+        (true, true) => return Ok(()),
+        (true, false) => {
+            return err(format!(
+                "スピードアップモード（speed.enabled）の卓の牌譜なのに、版が {version} です（この卓の牌譜は {FORMAT_VERSION_SPEED}）"
+            ));
+        }
+        (false, true) => {
+            return err(format!(
+                "版 {FORMAT_VERSION_SPEED} はスピードアップモード（speed.enabled）の卓の牌譜だけの版です"
+            ));
+        }
+        (false, false) => {}
+    }
     // 新しい形の卓 ↔ 1.0（どちらか片方だけなら断る）
     match (new_form(rules), version == FORMAT_VERSION_SET) {
         (true, true) => return Ok(()),
@@ -264,7 +286,8 @@ pub fn redact(events: &[Value], viewer: Viewer) -> Result<Vec<Value>, LogError> 
                 o.remove("wall");
                 o.remove("wall_salt");
             }
-            "tsumo" => {
+            // 予告牌も本人の版だけ（スピードアップモードの卓、設計 §7.1。`tsumo.pai` と同じ：原則 4）
+            "tsumo" | "yokoku" => {
                 if !actor.is_some_and(|a| viewer.sees_seat(a)) {
                     o.insert("pai".into(), Value::String(HIDDEN.into()));
                 }
@@ -396,8 +419,56 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
     // 抜きでの昇格の印（`kita.fever`）は 0.9 から（LOG_FORMAT §4.7）
     let kita_marks = events[0]["format_version"] == FORMAT_VERSION_FEVER;
     let mut declared: Option<&Value> = None;
+    // スピードアップモードの卓（版 1.1）：席ごとの予告牌と、席の最後の通常のツモ（`yokoku.seen` の牌と比べる）
+    let n = usize::from(rules.table.num_players);
+    let mut yokoku: Vec<Option<Tile>> = vec![None; n];
+    let mut last_draw: Vec<Option<Tile>> = vec![None; n];
+    let seat_of = |e: &Value| -> Result<usize, LogError> {
+        e["actor"]
+            .as_u64()
+            .map(|a| a as usize)
+            .filter(|a| *a < n)
+            .ok_or_else(|| LogError(format!("{e}: actor")))
+    };
     for (i, e) in events.iter().enumerate() {
+        if !rules.speed.enabled
+            && (e["type"] == "yokoku" || (e["type"] == "tsumo" && e.get("yokoku").is_some()))
+        {
+            return err(format!(
+                "{:?}: yokoku is only in a speed-mode (speed.enabled) log",
+                event_key(e)?
+            ));
+        }
         match e["type"].as_str() {
+            Some("yokoku") => {
+                let a = seat_of(e)?;
+                let pai: Tile = e["pai"]
+                    .as_str()
+                    .ok_or_else(|| LogError("yokoku.pai".into()))?
+                    .parse()
+                    .map_err(|x| LogError(format!("yokoku.pai: {x}")))?;
+                if yokoku[a].is_some() {
+                    return err(format!("{:?}: a second yokoku for seat {a}", event_key(e)?));
+                }
+                let ok = if e["seen"].as_bool() == Some(true) {
+                    // もうツモった牌が手から予告牌へ（山は動かない）
+                    last_draw[a].take() == Some(pai)
+                } else {
+                    // 山の次の牌を取り置く（通常のツモと同じく、王牌を残す）
+                    front += 1;
+                    report.draws += 1;
+                    front <= back
+                        && pile.get(front - 1) == Some(&pai)
+                        && back - front >= rules.wall.reserve()
+                };
+                if !ok {
+                    return err(format!(
+                        "{:?}: yokoku does not match wall.pile or the last draw",
+                        event_key(e)?
+                    ));
+                }
+                yokoku[a] = Some(pai);
+            }
             Some("reach") => declared = Some(e),
             Some("kita") if !kita_marks && e.get("fever").is_some() => {
                 return err(format!(
@@ -479,6 +550,8 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
                 }
                 front = 0;
                 back = pile.len();
+                yokoku = vec![None; n];
+                last_draw = vec![None; n];
             }
             Some("tsumo") => {
                 let pai: Tile = e["pai"]
@@ -487,6 +560,24 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
                     .parse()
                     .map_err(|x| LogError(format!("tsumo.pai: {x}")))?;
                 let rinshan_draw = e["rinshan"].as_bool().unwrap_or(false);
+                let a = seat_of(e)?;
+                last_draw[a] = (!rinshan_draw).then_some(pai);
+                if e["yokoku"].as_bool() == Some(true) {
+                    // 予告牌のツモ：山から引かない
+                    if rinshan_draw || yokoku[a].take() != Some(pai) {
+                        return err(format!(
+                            "{:?}: tsumo.yokoku is not the seat's yokoku",
+                            event_key(e)?
+                        ));
+                    }
+                    continue;
+                }
+                if !rinshan_draw && yokoku[a].is_some() {
+                    return err(format!(
+                        "{:?}: a seat with a yokoku drew from the wall",
+                        event_key(e)?
+                    ));
+                }
                 let got = if rinshan_draw && fixed {
                     // 嶺上牌の別の列の先頭から
                     report.rinshan_draws += 1;

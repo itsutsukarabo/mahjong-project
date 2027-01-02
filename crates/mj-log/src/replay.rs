@@ -7,10 +7,9 @@
 //! - 応答：その席の `hora` → ロン、その席の `pon`/`chi`/`daiminkan` → 鳴き、それ以外は見送り
 //!   （ノーテン宣言ありで、流局の `tenpai` がその席で false なのに聴牌なら「見送ってノーテン」）
 
-use crate::write::event_body;
 use crate::{LogError, event_key};
 use mj_core::action::Action;
-use mj_core::kyoku::{Decision, Kyoku, KyokuSetup};
+use mj_core::kyoku::{Decision, Kyoku, KyokuSetup, SpeedDecision, Submit};
 use mj_core::tile::Tile;
 use mj_core::wall::Wall;
 use serde_json::{Value, json};
@@ -144,6 +143,11 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
         let setup = kyoku_setup(ks)?;
         let mut k = Kyoku::new(rules.clone(), setup);
         while !k.is_done() {
+            // スピードアップモードの打牌の窓（今の卓にはない）
+            if let Some(w) = k.speed_window() {
+                speed_window(&mut k, w, log, ki, &mut out)?;
+                continue;
+            }
             let ds: Vec<Decision> = k.decisions().to_vec();
             let produced = k.events().len();
             // 判断ポイントの直前のイベント＝エンジンが出した最後のイベント
@@ -213,6 +217,7 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
         }
         // エンジンのイベントと牌譜のイベントを比べる（牌山の塩・コミットと共通フィールドを除く）
         let eng = k.events();
+        let bodies = crate::write::kyoku_bodies(eng);
         if eng.len() != log.len() {
             return err(format!(
                 "kyoku {ki}: engine has {} events, log has {}",
@@ -220,8 +225,8 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
                 log.len()
             ));
         }
-        for (ei, (e, l)) in eng.iter().zip(log).enumerate() {
-            let mut mine = event_body(e);
+        for (ei, (mine, l)) in bodies.into_iter().zip(log).enumerate() {
+            let mut mine = mine;
             let mut theirs = (*l).clone();
             // D-146：欄を比べるのは strict で、牌譜に欄があるときだけ
             if has_ext_field(&theirs) && !(strict && theirs.get(EXT_FIELD).is_some()) {
@@ -259,6 +264,135 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
         }
     }
     Ok(out)
+}
+
+/// スピードアップモードの打牌の窓 `w` を、牌譜の並びから作り直した受け付けの列で進める（設計 §7.3）。
+/// 次の行が Y の通常のツモなら：Y の見送り → DrawOpen（並べて進める窓なら Y がツモる）→ まだなら、ほかの人の見送り。
+/// そうでなければ、窓の判断ポイントの答えを次の行（立直の成立・後めくりのドラを飛ばす）から読み、見送りを先に、ロン・鳴きを後に渡す。
+/// 全員が決めても閉じなければ DrawOpen
+fn speed_window(
+    k: &mut Kyoku,
+    w: u32,
+    log: &[&Value],
+    ki: i64,
+    out: &mut Vec<ReplayedDecision>,
+) -> Result<(), LogError> {
+    let produced = k.events().len();
+    let n = u64::from(k.rules().table.num_players);
+    // 窓の番号は、打牌の後のエンジンの最後のイベント（打牌か、その後の後めくりのドラ）
+    let discarder = log[..=(w as usize).min(log.len() - 1)]
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "dahai")
+        .and_then(|e| e["actor"].as_u64())
+        .ok_or_else(|| LogError(format!("kyoku {ki} event {w}: no discard")))?;
+    let y = ((discarder + 1) % n) as u8;
+    let ds = k.speed_decisions();
+    let next = log.get(produced);
+    let y_tsumo = k.draw_open_window() == Some(w)
+        && next.is_some_and(|e| {
+            e["type"] == "tsumo"
+                && e["actor"].as_u64() == Some(u64::from(y))
+                && e["rinshan"].as_bool() != Some(true)
+        });
+    let sub = |k: &mut Kyoku, s: Submit| {
+        k.submit(s)
+            .map_err(|e| LogError(format!("kyoku {ki} event {w}: {s:?} {e:?}")))
+    };
+    let mut record = |k: &Kyoku, d: &SpeedDecision, a: Action, hidden: bool| {
+        out.push(ReplayedDecision {
+            kyoku_idx: ki,
+            event_idx: u64::from(d.window),
+            seat: d.seat,
+            choices: d.choices.clone(),
+            chosen: a,
+            hidden,
+            fever_reaches: fever_reaches(k, d.seat, &d.choices),
+        });
+    };
+    if y_tsumo {
+        if let Some(d) = ds.iter().find(|d| d.seat == y && d.window == w) {
+            record(k, d, Action::Pass, false);
+            sub(
+                k,
+                Submit::Act {
+                    seat: y,
+                    window: w,
+                    action: Action::Pass,
+                },
+            )?;
+        }
+        sub(k, Submit::DrawOpen { window: w })?;
+        if k.events().len() == produced {
+            // 今と同じ順の窓：ほかの人も見送った
+            for d in k.speed_decisions() {
+                record(k, &d, Action::Pass, false);
+                sub(
+                    k,
+                    Submit::Act {
+                        seat: d.seat,
+                        window: d.window,
+                        action: Action::Pass,
+                    },
+                )?;
+            }
+        }
+        if k.events().len() == produced {
+            return err(format!("kyoku {ki} event {w}: the next draw did not come"));
+        }
+        return Ok(());
+    }
+    let mut r = produced;
+    while log
+        .get(r)
+        .is_some_and(|e| e["type"] == "reach_accepted" || e["type"] == "dora")
+    {
+        r += 1;
+    }
+    let mut acts: Vec<(SpeedDecision, Action)> = Vec::new();
+    for d in ds.into_iter().filter(|d| d.window == w) {
+        let dec = Decision {
+            seat: d.seat,
+            choices: d.choices.clone(),
+        };
+        let a = read_action(&dec, log.get(r), log.get(r + 1))?;
+        if !d.choices.contains(&a) {
+            return err(format!(
+                "kyoku {ki} event {w}: seat {} chose {a}, not among engine choices",
+                d.seat
+            ));
+        }
+        acts.push((d, a));
+    }
+    // 見送りを先に（ロン・鳴きは後）
+    acts.sort_by_key(|(_, a)| !matches!(a, Action::Pass | Action::PassNoten));
+    for (d, a) in acts {
+        let hidden = a == Action::Pass
+            && log.get(r).is_some_and(|e| {
+                matches!(
+                    e["type"].as_str(),
+                    Some("hora" | "pon" | "chi" | "daiminkan")
+                ) && e["actor"].as_u64() != Some(u64::from(d.seat))
+            });
+        record(k, &d, a, hidden);
+        sub(
+            k,
+            Submit::Act {
+                seat: d.seat,
+                window: w,
+                action: a,
+            },
+        )?;
+    }
+    if k.speed_window() == Some(w) && k.draw_open_window() == Some(w) {
+        sub(k, Submit::DrawOpen { window: w })?;
+    }
+    if k.speed_window() == Some(w) && k.events().len() == produced {
+        return err(format!(
+            "kyoku {ki} event {w}: the discard window does not close from the log"
+        ));
+    }
+    Ok(())
 }
 
 fn read_action(

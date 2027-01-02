@@ -39,7 +39,7 @@ fn play(rules: &Rules, seed: u64, st: &mut Stats) {
     let calc = ShantenCalc::for_rules(rules);
     let total = rules.points.starting * i32::from(rules.table.num_players);
     let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
-    let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x5bee_d5ee_d);
+    let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x5bee_d5ee);
     // 前に開いていた判断ポイント（遅れた申し出を混ぜる）
     let mut stale: Vec<(u64, SpeedDecision)> = Vec::new();
     let mut steps = 0u32;

@@ -260,6 +260,31 @@ pub fn event_body(e: &Event) -> Value {
     }
 }
 
+/// 1 局のイベントの本体（[`event_body`] の列）。スピードアップモードの卓では、予告牌を引いた `tsumo` に `yokoku: true` を付ける
+/// （`Event::Tsumo` には欄がないので、前の `yokoku` の行から決める。今の卓には `yokoku` の行がないので、[`event_body`] の列と同じ）
+pub fn kyoku_bodies(events: &[Event]) -> Vec<Value> {
+    let mut held: Vec<u8> = Vec::new();
+    events
+        .iter()
+        .map(|e| {
+            let mut body = event_body(e);
+            match e {
+                Event::Yokoku { actor, .. } => held.push(*actor),
+                Event::Tsumo {
+                    actor,
+                    rinshan: false,
+                    ..
+                } if held.contains(actor) => {
+                    held.retain(|a| a != actor);
+                    body["yokoku"] = json!(true);
+                }
+                _ => {}
+            }
+            body
+        })
+        .collect()
+}
+
 fn with_key(game_id: &str, kyoku_idx: i64, event_idx: usize, body: Value) -> Value {
     let mut o = json!({"game_id": game_id, "kyoku_idx": kyoku_idx, "event_idx": event_idx});
     for (k, v) in body.as_object().expect("object") {
@@ -297,8 +322,7 @@ pub fn game_log(
         }),
     ));
     for (ki, events) in game.kyokus().enumerate() {
-        for (ei, e) in events.iter().enumerate() {
-            let mut body = event_body(e);
+        for (ei, (e, mut body)) in events.iter().zip(kyoku_bodies(events)).enumerate() {
             if matches!(e, Event::KyokuStart(_)) {
                 let salt = salt_for(ki as u64);
                 let commit = wall_commit(&salt, &body["tehais"], &body["wall"]);
