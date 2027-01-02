@@ -4,7 +4,7 @@
 // 消した場所に判断カード 3 枚・学習の欄（ページ送り）・状況の行・隅の表示を置く（置き場所の表は @mj/table-overlay の STREAM_ROWS_2D）。
 // **重ねる表示は卓の DOM を読まない**：置き場所は renderFixed が返す矩形（rects）と手がかりの点（anchors）だけで決める（tests/fixed-overlay.test.ts）
 import type { Annotation, SeatView, TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, actionLabel, nukiCellsNow, nukiTable, renderFixed, seatPosOf, tilesNow } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, actionLabel, nukiCellsNow, nukiTable, renderFixed, seatPosOf, selfNukiTopUnder, tilesNow } from "@mj/render-2d";
 import { type AnnotationLayout, type ChoiceView, type SelectionMode, layoutAnnotation, placeKey } from "@mj/table-model";
 import { type PlaceRow, type Rect, SHARED_ROWS_2D, STREAM_ROWS_2D, type SeatPos, nukiRows, screenFit } from "@mj/table-overlay";
 
@@ -19,6 +19,11 @@ const rowsNow = (): readonly PlaceRow[] => {
   if (!nukiRowsOf.has(n)) nukiRowsOf.set(n, nukiRows(ROWS, n));
   return nukiRowsOf.get(n)!;
 };
+/**
+ * 自分の抜いた牌の欄の上の端の上限（render-2d の FixedOptions.selfNukiTop）：欄が 4 枚までの卓（天鳳三麻など）では学習の欄を動かさず、
+ * 今の北の置き場に 2 段で積む欄の牌を、学習の欄の下の端より下に入る大きさにする（Q-配信-15 の答え い、オーナー 2027-01-02 14:15）。ほかの卓は undefined
+ */
+export const selfNukiTop = (): number | undefined => selfNukiTopUnder(rowsNow(), "learn");
 /** 判断カードの枠 */
 export const CARD_BOXES = ["card-a", "card-b", "card-c"] as const;
 /** 手牌ごとの確率の箱：牌の上、状況の行と手牌の間（y 896、高さ 33。§9.20） */
@@ -98,8 +103,8 @@ export function fit(stage: FixedStage): void {
 }
 
 /** 卓を描き、配信だけの箱を矩形に置く。箱の中身は呼ぶ側が入れる */
-export function drawFixed(stage: FixedStage, view: TableView, opts: Omit<FixedOptions, "scale" | "selfLine" | "states">): FixedScreen {
-  const last = renderFixed(stage.screen, view, { ...opts, scale: stage.scale, selfLine: 0 }, rowsNow());
+export function drawFixed(stage: FixedStage, view: TableView, opts: Omit<FixedOptions, "scale" | "selfLine" | "selfNukiTop" | "states">): FixedScreen {
+  const last = renderFixed(stage.screen, view, { ...opts, scale: stage.scale, selfLine: 0, selfNukiTop: selfNukiTop() }, rowsNow());
   for (const r of STREAM_ROWS_2D) {
     const rect = last.rects[r.id];
     if (rect) place(stage.boxes[r.id]!, rect);

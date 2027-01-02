@@ -4,7 +4,7 @@
 // ?nuki=N 北以外も抜く卓（フィーバー三麻）で、抜いた牌を N 枚（0〜8）にする ?rows=stream で、対戦だけの行の代わりに配信だけの行を出す
 // ?font=bundled 同梱の字体（@mj/fonts）を読み込んでから描く
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, nukiCellsNow, nukiTable, tileEffectsEl, tilesNow, useTableRules } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, nukiCellsNow, nukiTable, selfNukiTopUnder, tileEffectsEl, tilesNow, useTableRules } from "@mj/render-2d";
 import { type CueOptions, cuesBetween, tileSetOf } from "@mj/table-model";
 import { useBundledFont } from "@mj/fonts";
 import { GAME_ROWS_2D, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, nukiRows, screenFit } from "@mj/table-overlay";
@@ -67,6 +67,8 @@ if (params.has("nuki")) {
 const meta: ReplayMeta = { game_id: "fixed", visibility: "full", num_players: N, players: view.seats.map((s) => s.name), kyokus: [], game_end: null };
 const today = [...SHARED_ROWS_2D, ...(params.get("rows") === "stream" ? STREAM_ROWS_2D : [...GAME_ROWS_2D, ...actionRows2D(6)])];
 const rows = nukiTable() ? nukiRows(today, nukiCellsNow()) : today;
+// 配信の行（rows=stream）は配信の固定レイアウトと同じに、欄が 4 枚までの卓の自分の欄を学習の欄の下に入る大きさに（Q-配信-15 の答え い）
+const selfNukiTop = params.get("rows") === "stream" ? selfNukiTopUnder(rows, "learn") : undefined;
 
 const style = document.createElement("style");
 style.textContent = css;
@@ -81,7 +83,7 @@ let scale = 1;
 let last: FixedScreen;
 
 const options = (more: Partial<FixedOptions> = {}): FixedOptions => ({
-  devMode: params.get("show") === "1", viewSeat, meta, showResult: !!view.result, showGameEnd: false, scale, ranks: { 0: "七段", 1: "八段", 2: "七段" }, ...more,
+  devMode: params.get("show") === "1", viewSeat, meta, showResult: !!view.result, showGameEnd: false, scale, ranks: { 0: "七段", 1: "八段", 2: "七段" }, selfNukiTop, ...more,
 });
 
 function draw(more: Partial<FixedOptions> = {}): FixedScreen {

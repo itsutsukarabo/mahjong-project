@@ -78,6 +78,12 @@ export interface FixedOptions extends Pick<RenderOptions, "devMode" | "viewSeat"
    * 手牌ごとの確率は手牌の上に出す：§9.20）。手牌の下から画面の下端までの 16px より太くはできない
    */
   selfLine?: number;
+  /**
+   * 欄が 4 枚までの卓（nukiTwoRows が偽）の自分の抜いた牌の欄（今の北の置き場に 2 段で上へ積む）の、上の端の上限（1920×1080 の y）。
+   * 積んだ欄がこの上へ出る時は、欄の下の端からここまでに段の数だけ入る大きさに牌を小さくする（selfNukiTileW）。配信の固定レイアウトが学習の欄の
+   * 下の端を渡す（Q-配信-15 の答え い、オーナー 2027-01-02 14:15）。渡さなければ今の大きさ（対戦の画面）
+   */
+  selfNukiTop?: number;
 }
 
 /** 手牌の下の線の太さ（FixedOptions.selfLine）。0〜SELF_LINE_MAX の整数 */
@@ -87,6 +93,31 @@ const lineOf = (opts: Pick<FixedOptions, "selfLine">): number => {
   if (!Number.isInteger(h) || h < 0 || h > SELF_LINE_MAX) throw new Error(`selfLine ${h} must be an integer from 0 to ${SELF_LINE_MAX}`);
   return h;
 };
+
+/**
+ * 欄が 4 枚までの卓の、固定の画面の自分の欄の牌の幅（FixedOptions.selfNukiTop）。cells はその卓の欄の枚数（nukiCellsNow・抜いた数の多い方）で、
+ * 2 段に積む（列は ceil(cells / 2)、段は ceil(cells / 列)）。欄の下の端（手牌の枠の下の端。下の線はその下に足す）から top までに段の数だけ入る、
+ * 副露の牌の幅（SELF_MELD_W）より大きくない一番大きい幅。top がなければ SELF_MELD_W
+ */
+export function selfNukiTileW(cells: number, top: number | undefined): number {
+  if (top === undefined) return SELF_MELD_W;
+  const cols = Math.ceil(Math.max(1, cells) / 2);
+  const rows = Math.ceil(Math.max(1, cells) / cols);
+  const room = FIXED_2D.hand.self.y + FIXED_2D.hand.self.h - top;
+  let w = SELF_MELD_W;
+  while (w > 1 && rows * tileH(w) > room) w--;
+  return w;
+}
+
+/**
+ * FixedOptions.selfNukiTop に渡す値：欄が 4 枚までの卓（北抜きのある卓で nukiTwoRows が偽）で、置き場所の表 rows の行 id（配信の学習の欄 "learn"）の
+ * 下の端。行の矩形は寸法の表だけで決まる（fixedAnchors。牌・局面によらない）。ほかの卓・行がない時は undefined（今の大きさ）
+ */
+export function selfNukiTopUnder(rows: readonly PlaceRow[], id: string): number | undefined {
+  if (!nukiTable() || nukiTwoRows(nukiCellsNow())) return undefined;
+  const r = placeOverlays(fixedAnchors(), rows).rects[id];
+  return r ? r.y + r.h : undefined;
+}
 
 /** 空の席（晒した牌のない帯の長さを数えるため） */
 const NO_MELDS = { seat: 0, hand: [], drawn: null, melds: [], kita: [] } as unknown as SeatView;
@@ -189,7 +220,12 @@ function selfHandEl(view: TableView, opts: FixedOptions, tiles: TileRenderer): H
   // オーナー 2027-01-02 10:50。手牌・持ち時間・札・GAME_UI §9.10 の表は北だけの卓の前の形のまま）。5 枚以上の卓は置き場の表の fixed-self
   const compact = !nukiTwoRows(nukiCellsNow());
   const k = compact ? kitaSlot(s, n, tiles, undefined, 2) : kitaSlot(s, n, tiles, "fixed-self");
-  if (k) exposed.append(k);
+  if (k) {
+    // 配信の固定レイアウト（selfNukiTop）では、積んだ欄を学習の欄の下に入る大きさに（Q-配信-15 の答え い。置き場の幅・手牌は動かさない）
+    const grid = compact && opts.selfNukiTop !== undefined ? k.querySelector<HTMLElement>(".nuki") : null;
+    if (grid) sized(grid, selfNukiTileW(Math.max(nukiCellsNow(), s.kita.length), opts.selfNukiTop));
+    exposed.append(k);
+  }
   if (nukiTable() && !compact) {
     const spill = s.melds.reduce((a, m) => a + Math.max(0, meldWidth(m, s.seat, seatPlaces(n, "four"), b.mw) + b.gap - SELF_SLOT), 0);
     const f = selfNukiShift(spill);

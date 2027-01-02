@@ -13,11 +13,12 @@ describe("nukiRows", () => {
     expect(nukiTwoRows(8)).toBe(true);
     expect(changed(8)).toEqual(["clock", "corner", "learn", "plate-left", "status"]);
   });
-  it("a table of up to 4 places (tenhou sanma) moves only the left plate and the learning panel, the same way", () => {
+  it("a table of up to 4 places (tenhou sanma) moves only the left plate, the same way, and keeps the learning panel (Q-stream-15 i)", () => {
     expect(nukiTwoRows(4)).toBe(false);
-    expect(changed(4)).toEqual(["learn", "plate-left"]);
+    expect(changed(4)).toEqual(["plate-left"]);
     const four = nukiRows(ROWS, 4);
     const eight = nukiRows(ROWS, 8);
-    for (const id of ["learn", "plate-left"]) expect(four.find((r) => r.id === id)).toEqual(eight.find((r) => r.id === id));
+    expect(four.find((r) => r.id === "plate-left")).toEqual(eight.find((r) => r.id === "plate-left"));
+    expect(four.find((r) => r.id === "learn")).toEqual(ROWS.find((r) => r.id === "learn"));
   });
 });

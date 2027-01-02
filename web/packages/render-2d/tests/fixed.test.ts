@@ -2,7 +2,7 @@
 // 期待の数字は §9.10 の表から写したもの（コードの定数から作らない）。描いた DOM との比べは apps/replay の tests/fixed.spec.ts
 import { describe, expect, it } from "vitest";
 import { GAME_ROWS_2D, type Rect, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, placeOverlays } from "@mj/table-overlay";
-import { FIXED_2D, fixedAnchors, seatPosOf } from "../src/fixed";
+import { FIXED_2D, fixedAnchors, seatPosOf, selfNukiTileW } from "../src/fixed";
 import { relPos, tileH } from "../src/layout";
 
 const DOC: Record<string, [number, number, number, number]> = {
@@ -89,5 +89,32 @@ describe("fixed layout (1920×1080)", () => {
     // 晒した牌の始まりの枠：自分はツモ牌の 9px 右から x 1718 まで（§9.10）
     expect(a.melds.self.so).toEqual([1605, 1064]);
     expect(a.melds.self.ei).toEqual([1718, 950]);
+  });
+});
+
+// 配信の固定レイアウトの、欄が 4 枚までの卓の自分の欄（Q-配信-15 の答え い、オーナー 2027-01-02 14:15）：学習の欄（§9.20、下の端 888）は動かさず、
+// 今の北の置き場に 2 段で積む欄の牌を、欄の下の端（手牌の枠の下の端 1064）から学習の欄の下の端までに入る大きさにする。寸法は空いている所から決まる
+describe("selfNukiTileW", () => {
+  const learnBottom = (() => {
+    const r = placeOverlays(fixedAnchors(), [...SHARED_ROWS_2D, ...STREAM_ROWS_2D]).rects.learn!;
+    return r.y + r.h;
+  })();
+  it("fits two rows of the self pull panel between the stream's learning panel (bottom 888) and the hand's bottom (1064)", () => {
+    expect(learnBottom).toBe(888);
+    for (const cells of [3, 4]) {
+      const w = selfNukiTileW(cells, learnBottom);
+      expect(2 * tileH(w)).toBeLessThanOrEqual(1064 - 888);
+      expect(2 * tileH(w + 1)).toBeGreaterThan(1064 - 888);
+      expect([w, tileH(w)]).toEqual([65, 88]);
+    }
+  });
+  it("keeps the meld size when nothing is above (the game screen) or one row fits (one place)", () => {
+    expect(selfNukiTileW(4, undefined)).toBe(FIXED_2D.sizes.meld);
+    expect(selfNukiTileW(1, learnBottom)).toBe(FIXED_2D.sizes.meld);
+    expect(selfNukiTileW(4, 0)).toBe(FIXED_2D.sizes.meld);
+  });
+  it("follows the room it is given, not a fixed size", () => {
+    expect(tileH(selfNukiTileW(4, 900)) * 2).toBeLessThanOrEqual(164);
+    expect(selfNukiTileW(4, 900)).toBeLessThan(selfNukiTileW(4, 888));
   });
 });

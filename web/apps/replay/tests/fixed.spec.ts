@@ -661,7 +661,8 @@ for (const rows of ["game", "stream"] as const)
     });
 
 // 北だけの卓（天鳳三麻。欄は 4 枚）：自分の欄は今の北の置き場に 2 × 2 で上へ積み（Q-配信-13 の答え B、オーナー 2027-01-02 10:50）、他家の欄は
-// フィーバー三麻と同じ所に 4 枚。手牌・持ち時間・札・ボタン・配信の学習の欄に当たらず、抜く前から同じ場所
+// フィーバー三麻と同じ所に 4 枚。手牌・持ち時間・札・ボタン・配信の学習の欄に当たらず、抜く前から同じ場所。配信の行では学習の欄を動かさず、
+// 自分の欄の牌を学習の欄の下（888〜1064）に 2 段で入る大きさ 65×88 にする（Q-配信-15 の答え い、オーナー 2027-01-02 14:15）。対戦の行は 84×114
 for (const rows of ["game", "stream"] as const)
   for (const view of [0, 1, 2])
     test(`four places for pulled norths, fixed layout (${rows} boxes, view ${view}): in order, over nothing, not moving`, async ({ page }, info) => {
@@ -683,8 +684,9 @@ for (const rows of ["game", "stream"] as const)
           for (const g of got) {
             expect(g.tiles, at).toEqual(Array(n).fill("N"));
             expect(g.cells, at).toHaveLength(4);
-            // 2 × 2 は今の北の置き場の幅なので、画面の外に出るのは自分の大明槓 4 つのときだけ（21px）
-            const over = g.self ? ({ daiminkan: 21 }[scene] ?? 0) : 0;
+            if (n && g.self) expect(g.size, at).toEqual(rows === "stream" ? [65, 88] : [84, 114]);
+            // 2 × 2 は今の北の置き場の幅なので、画面の外に出るのは対戦の行の自分の大明槓 4 つのときだけ（21px。配信の行は牌が小さいので出ない）
+            const over = g.self && rows === "game" ? ({ daiminkan: 21 }[scene] ?? 0) : 0;
             expect(Math.abs(g.out - over), `${at}: out ${g.out}`).toBeLessThanOrEqual(1);
             expect(g.hits, `${at} ${g.self ? "self" : "other"}`).toEqual([]);
           }
