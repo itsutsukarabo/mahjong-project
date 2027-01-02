@@ -238,9 +238,10 @@ test("puts the controls in the free space right of the table without covering ti
     const [cl, br] = await page.evaluate(() => [document.querySelector("#controls")!.getBoundingClientRect().left, document.querySelector("#table .board")!.getBoundingClientRect().right]);
     expect(cl!).toBeGreaterThan(br!);
   }
-  // 1920×1080 は全部を開いて入る（たたまない）。1280×720 はたたむ（小さなボタンだけ）
-  const wide = page.viewportSize()!.width >= 1920;
-  expect(await page.locator("#controls").evaluate((b) => b.classList.contains("ctl-collapsible"))).toBe(!wide);
+  // たたむかは空いている幅（150px 未満）と高さで決める（STREAM_UI §3.8）。この牌譜は天鳳三麻（北抜きのある卓）で、右の席の抜いた牌の欄の列が
+  // 始めから盤の右に出るので、1920×1080 でも幅が足りずたたむ（Q-配信-16 の答え A、オーナー 2027-01-02 15:40）。1280×720 もたたむ。
+  // 北抜きのない卓の 1920×1080 は開いたまま（tests/yonma.spec.ts）
+  expect(await page.locator("#controls").evaluate((b) => b.classList.contains("ctl-collapsible"))).toBe(true);
 });
 
 test("shows the controls only while the mouse moves, and not at all with controls=0", async ({ page }) => {

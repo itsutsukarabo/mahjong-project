@@ -80,6 +80,31 @@ const pick = async (page: import("@playwright/test").Page, name: string) => {
   await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(idOf(name));
 };
 
+// 再生の操作の部品をたたむかは、空いている幅と高さだけで決める（STREAM_UI §3.8、Q-配信-16 の答え A、オーナー 2027-01-02 15:40）：北抜きのない卓（天鳳四麻）の
+// 1920×1080 は開いたまま、北抜きのある卓（天鳳三麻）は右の席の抜いた牌の欄の列の分だけ空きが狭く、幅 150px 未満でたたむ
+test("the replay controls fold by the free width only: open at 1920×1080 on a table without north pulls, folded where the north column narrows it", async ({ page }, info) => {
+  test.skip(info.project.name !== "stream", "大きさはこのテストの中で変える");
+  await open(page, 1920, 1080);
+  const bar = page.locator("#controls");
+  const look = () =>
+    page.evaluate(() => {
+      (window as unknown as { __showControls: () => void }).__showControls();
+      const b = document.querySelector<HTMLElement>("#controls")!;
+      return { folds: b.classList.contains("ctl-collapsible"), w: b.getBoundingClientRect().width };
+    });
+  await pick(page, DOUBLE.log);
+  await expect(bar).toHaveCount(1);
+  await expect.poll(async () => (await look()).w).toBeGreaterThan(0);
+  const yonma = await look();
+  expect(yonma.folds, `yonma ${yonma.w}px`).toBe(false);
+  expect(yonma.w).toBeGreaterThanOrEqual(150);
+  await page.goto("about:blank");
+  await open(page, 1920, 1080);
+  await pick(page, "sanma");
+  await expect.poll(async () => (await look()).folds).toBe(true);
+  expect((await look()).w).toBeLessThan(150);
+});
+
 for (const layout of ["", "&layout=fixed"])
   test(`after a hora the shout shows and the result window waits for the shout phase (SHOUT_PHASE_MS)${layout ? " (fixed layout)" : ""}`, async ({ page }, info) => {
     // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロンは 500 ms。REPLAY_UI §5.2）：同時のロンの 1 人目（111）に 1 手進んで来たら、
