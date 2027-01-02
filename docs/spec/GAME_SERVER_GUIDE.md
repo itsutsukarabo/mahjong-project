@@ -53,6 +53,7 @@
 - **1 GB で足りる見込み**（モデル 1〜2 つ・同時に数卓）。2 GB が要るのは、モデルを 3 つ以上同時に読む・サーバーの上でビルドする時（GAME_UI §10.2.2c の推奨）［推測。Linux の上ではまだ測っていない］
 - CPU：学習した AI の 1 判断 40〜47 ms（1 スレッド）。人が打つ卓は 1 卓で 1 コアの 0.5〜1 % ほど［推測］。1〜2 コアで足りる見込み
 - 包んだファイル 11.4 MB、起動した直後の RSS 68〜69 MB（WSL の Ubuntu 24.04、2026-12-16 に測った値）
+- **測り直し（2027-01-02、対戦のセッション。§2.12 の「測った値」）**：包んだファイル 16.5 MB、起動した直後の RSS 92.5〜95.5 MB（モデルなし）。フィーバー ② のモデル 1 つを読むと、読んでいる間の一番高い所 500.7〜519.1 MB、打っている間（3 卓）の RSS 366〜390 MB（WSL の Ubuntu 24.04・Node v24.21.0）
 - `mj-game.service` はメモリを 600 MB までに絞る（`MemoryMax=600M`）
 
 ### 2.3 会社の比べ（選ばない。値段は「調べて確かめる」）
@@ -196,14 +197,60 @@ D4（置くか・どのモデルか）はフィーバー ② の結果を見て�
 
 ```
 pnpm --filter @mj/game-server run pack                                       # out/mj-game-<版>.tar.gz と sha256
-node web/apps/game-server/deploy/rehearse.mjs [out/mj-game-<版>.tar.gz] [--port 8805] [--keep]
+node web/apps/game-server/deploy/rehearse.mjs [out/mj-game-<版>.tar.gz] [--next out/mj-game-<次の版>.tar.gz] [--models <フォルダ>] [--port 8805] [--keep]
 ```
 
+- `--next`：2 つ目の版に入れ替え、1 つ目に戻す（§2.6 の「入れる」「戻す」と同じ `release.mjs`）。`--models`：学習したモデルのフォルダ（`MJ_GS_MODELS`）。Linux では起動したサーバーの RSS（`/proc` の VmRSS・VmHWM）も出す
 - 中でしていること（`deploy/rehearse.mjs`）：`release.mjs` の `install`（sha256 の確かめ・展開・`current` の付け替え・新しい版が `/status` で答えるまで待つ）を、一時のフォルダを `/opt/mj-game` の代わりにして回す。サーバーは貸しサーバーと同じ形の設定で起動する（`MJ_GS_ORIGIN` は https の例の名前・16 字以上の合言葉〔起動のたびに作り、どこにも書かない〕・127.0.0.1 だけで待つ〔前に Caddy を置く形〕・`MJ_GS_PAGES`・`MJ_GS_LOGS`・`MJ_GS_ROOMS` は一時のフォルダの中。`mj-game.service` の `Environment` と同じ名前）
 - 確かめること：`/health`・画面（`/game.html`）・`/status`（打っている卓 0・モデルなし）・WebSocket の `hello`（正しい Origin は通り、違う Origin は 403）・部屋を作る（違う合言葉は断る）・同じ版をもう一度入れると断る・前の版がなければ戻さない
 - 終わり：起動したサーバー（台本が起動して PID を出した 1 つ）だけを止め、一時のフォルダ（台本が作ったもの）を消す（`--keep` なら残し、サーバーの記録 `server.log` を見られる）。全体で 120 秒たつと自分で止まる
 - **結果（2026-12-31 15:01 JST、家の PC、Windows 11、Node 24）**：包み `mj-game-20261231-0601-8fc8a03.tar.gz`（15.8 MB、sha256 `b6336ea6…`）で、上の 9 つが全部通った（サーバーは PID 45416、15:01:42 に起動して止めた）
+- **結果（2027-01-02 11:15 JST、WSL の Ubuntu 24.04.5・Node v24.21.0、対戦のセッション）**：`--next` で 2 つ目の版（同じ main の 2 つの包み `20270102-0213-ff55ded`・`20270102-0215-8474d45`、どちらも 16.5 MB）を入れ替え、1 つ目に戻す所まで、全部通った（入れ替え・戻しは `/status` の版の名前で確かめた）。RSS は §2.12 の「測った値」
 - 限り：Windows の上での確かめで、Ubuntu・systemd・Caddy・TLS・`ufw` は通らない（§2.5 の 2〜8 は貸しサーバーの上で初めて試す。未実測）。入れ替え（版 2 つ）と戻すは `tests/release.test.ts` が偽のサーバーで見る
+
+### 2.12 置く手順の一覧（オーナーが上から順に進める。2027-01-02、対戦のセッション。オーナー 2027-01-02 11:00 の C9 の準備）
+
+§2.5・§2.6 を 1 本の順にし、手順ごとに確かめ方と、失敗した時の戻し方を付けた。**1 つの手順の確かめが通るまで、次の手順に進まない**。対戦のセッションは契約・DNS・SSH・置く作業をしない（するのはオーナー）。サーバーの上で試したことはまだない（下の「測った値」は手元の WSL）。
+
+| # | すること（どこで） | 確かめ方 | 失敗した時の戻し方 |
+|---|---|---|---|
+| P0 | 手元で包んで通しの確かめ（手元）：`pnpm --filter @mj/game-server run pack` を 2 回（版の名前は分で変わるので、1 分あける）、`node web/apps/game-server/deploy/rehearse.mjs <1 つ目> --next <2 つ目>`（§2.11） | 最後に「全部通りました」 | 包みを作り直す。通らなければ置かない（対戦に知らせる） |
+| P1 | 貸しサーバーを契約する（オーナー）：Ubuntu 24.04・日本の中・1〜2 コア。メモリは下の「決めてもらうこと」の 1 | 管理の画面で、動いている・IP が出る | 契約をやめる（置いた物はまだない） |
+| P2 | 管理の画面のコンソールで入れることを確かめる（§2.5 の 0） | コンソールで、利用者の名前とコンソール用のパスワードで入れる | 会社の手順でパスワードを作り直す |
+| P3 | SSH の鍵を作って登録する（手元 → 管理の画面。§2.5 の 1） | `ssh <利用者>@<IP>` が鍵で入れる | 管理の画面で鍵を消して作り直す |
+| P4 | パスワードと root のログインを切る（サーバー。§2.5 の 2） | `sudo sshd -t` が何も出さない／**別の窓で**鍵で入れる／`ssh -o PubkeyAuthentication=no <利用者>@<IP>` が断られる | コンソールから `sudo rm /etc/ssh/sshd_config.d/mj-game.conf && sudo systemctl reload ssh` |
+| P5 | ファイアウォール（サーバー。§2.5 の 3）：22 は家の IP だけ（D2）、80・443 | `sudo ufw status verbose` が 22（家の IP）・80・443 だけ／**別の窓で** SSH で入れる | コンソールから `sudo ufw disable`（直してから入れ直す） |
+| P6 | Node 24 と Caddy を入れる（サーバー。§2.5 の 4） | `/usr/local/bin/node -v` が v24、`caddy version` が出る | 入れたものを消して入れ直す |
+| P7 | 専用の利用者と置き場所（サーバー。§2.5 の 5）：`useradd`、`sudo mkdir -p /opt/mj-game/releases` | `id mj-game`、`ls -ld /opt/mj-game` | `sudo userdel mj-game`・`sudo rm -r /opt/mj-game` |
+| P8 | 設定（サーバー。§2.5 の 6）：`/etc/mj-game/env` に `MJ_GS_ORIGIN=https://<名前>`・`MJ_GS_HOST_PASSWORD=<16 字以上>`（モデルを置くなら `MJ_GS_MODELS=/opt/mj-game/models`：`ProtectHome` でホームの下は読めない） | `sudo stat -c '%a %U' /etc/mj-game/env` が `600 root`／中身を画面に出さない | ファイルを書き直す（合言葉を変えたら部屋を作る人に伝え直す） |
+| P9 | systemd の組を置く（サーバー。§2.5 の 7） | `sudo systemd-analyze verify /etc/systemd/system/mj-game.service` が何も出さない、`systemctl is-enabled mj-game` が enabled | `sudo systemctl disable mj-game` とファイルを消す |
+| P10 | DNS の A レコードを IP に向ける（オーナー、名前の会社） | 手元で `nslookup <名前>` が IP を返す | A レコードを消す・直す |
+| P11 | Caddy の設定（サーバー。§2.5 の 8） | `sudo caddy validate --config /etc/caddy/Caddyfile`、`sudo systemctl reload caddy`、`journalctl -u caddy` に証明書を取った行 | 前の Caddyfile に戻して `reload` |
+| P12 | 送って入れる（手元 → サーバー。§2.6）：P0 の 1 つ目の包みと `release.mjs` を `scp`、`sudo node release.mjs install <包み> --sha256 <pack の値>` | `sudo node release.mjs status` が包みの版／スマホの回線で `https://<名前>/health` が ok／`journalctl -u mj-game -n 20` に起動の行・思わぬ断りがない／`systemctl status mj-game` の Memory | `sudo node release.mjs rollback`（初めの 1 つなら `sudo systemctl stop mj-game`） |
+| P13 | 入れ替えと戻しを 1 回ずつ試す（サーバー）：P0 の 2 つ目を入れて、`rollback` | どちらも `release.mjs status` の版が変わる | `rollback` をもう一度・`stop` |
+| P14 | 学習したモデルを置く（D4 で決めた時だけ。サーバー）：モデルのフォルダ（manifest.json・model.onnx）を `/opt/mj-game/models/<名前>/` に、`systemctl restart mj-game` | `journalctl -u mj-game` の起動の行に `models <名前>`／`systemctl status mj-game` の Memory が下の「決めてもらうこと」の 1 の線の下 | env の `MJ_GS_MODELS` の行を消して `restart`（RuleBot だけで続けられる） |
+| P15 | 外から 1 人で確かめる（§2.9 の R1〜R12、D3） | 表がすべて ○ | 落ちた行を対戦に知らせる。直した版を P12 の形で入れる |
+
+**置く前に直す所（対戦の確かめで見つけた。報告してから直す：オーナー 2027-01-02 11:00 の c）**
+1. `deploy/ufw.example.sh` は SSH（22）をどこからでも開ける形のまま（D2 の家の IP だけの行はコメントの中の「代わりに」）。D2 の形を本の行にする
+2. 受け口の数の上限は全体で 200 だけで、IP ごとの上限がない。Caddy の後ろではどのつなぎも 127.0.0.1 から来るので、1 人が 200 本開けば、ほかの人がつなげない［推測、試していない］。`X-Forwarded-For`（Caddy が付ける）で IP ごとに数えるか、Caddy の側で絞るか
+3. 部屋を戻せなかった時のサーバーの記録（`src/hub.ts` 320 行）に、招待の符号そのものが出る（`journalctl` を読めるのは管理者だけ）。符号の頭の数字だけにする
+4. `web/apps/game-server/.gitignore` は `.env`・`.env.*` だけで、サーバーの `/etc/mj-game/env` と同じ点のない名前 `env` は入らない。手元に `env` を書くと git に入る
+
+**確かめて足りていた所（2027-01-02）**：外に出す時は 16 字以上の合言葉がないと起動しない・Origin は https の 1 つだけ（違えば 403）・待ち受けは 127.0.0.1（と家の LAN の 1 つ）だけ・中身の上限（部屋のルール 64 KB、ほか 16 KB。受け口は 64 KB を越えると 1009 で切る）・中身の数（budget）と断り 20 回で切る・`/status` は Caddy が 404 を返しサーバーも外には答えない・部屋は 50 まで・席の鍵は sha256 だけ・包みに秘密・学習したモデル・見本の頁が入っていない・git の中に秘密の名前のファイルがない（`git ls-files`）
+
+**測った値（2027-01-02、家の PC の WSL の Ubuntu 24.04.5・Node v24.21.0、対戦のセッション。systemd は WSL の中で動いていないので `MemoryMax` そのものでは試していない）**
+
+| 形 | 数 | どう測ったか |
+|---|---|---|
+| 包んだファイル | 16.5 MB（12/16 は 11.4 MB、12/31 は 15.8 MB） | `pnpm --filter @mj/game-server run pack`（main ff55deda） |
+| モデルなし・起動した直後 | RSS 92.5〜95.5 MB（12/16 は 68〜69 MB。増えた訳は未実測） | `rehearse.mjs --next`、`/proc/<PID>/status` の VmRSS |
+| フィーバー ② のモデル 1 つ（`fever2b@u800`）・読んでいる間 | 一番高い所（VmHWM）500.7 MB・519.1 MB（2 回） | サーバーを `taskset -c 0,1`（2 コア）・`nice -n 19` で起動 |
+| 同じ・3 卓を 10 分（終わった対局 33） | RSS 366〜390 MB（RssAnon 309〜332 MB・RssFile 57 MB） | `bench/online.mjs --rules fever-sanma --length single --model fever2b@u800 --tables 3 --seconds 600 --origin https://mj-game.example`、5 秒ごとに `/proc` |
+| 同じ・AI の 1 判断（`queue_ms ＋ run_ms`、880 回） | 中央 60 ms・99 % の点 99.8 ms・一番大きい値 165.8 ms・0.4 秒以上 0 回・待ちを越えた回数 0 | 対局の記録の timing。始めの時の重さ：CPU 96 %（学習の python 2 つが Idle で動いていた）・空き 25.6 GB。Q-対戦-2 の線（一番大きい値 1 秒・99 % 0.4 秒）に届いた |
+
+**決めてもらうこと**（対戦の問いの箱 Q-対戦-17）
+1. メモリの線：§0 の段 3 と §2.9 の R12 は「`MemoryMax=600M` の半分より下」。フィーバー ② のモデル 1 つで打っている間は 366〜390 MB で、半分（300 MB）を越える。読んでいる間の一番高い所 500〜519 MB は、600 MB の上限まで 80〜100 MB［systemd はファイルの読みの分も数える：推測］。モデルを 2 つ読むと越える見込み［未実測］
 
 ## 3. 例のファイル（秘密の値は入れない）
 
