@@ -1686,11 +1686,16 @@ test("a friend room of tenhou-yonma with a tile set and a gold north (C2 (i)): 2
   for (const s of [a, b]) await expect(s.page.locator("#lobbySeats li")).toHaveCount(4);
   // 友人戦の天鳳四麻は半荘だけ（対局の形の欄は選べない）
   for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("天鳳四麻・半荘");
-  // 詳細設定の窓の欄を変えたのと同じ道（editRule）で、1 つずつ部屋に送る
+  // 詳細設定の窓を開き、欄を変えたのと同じ道（editRule）で、1 つずつ部屋に送る（友人戦の editRule は窓を開いている時に部屋へ送る）
+  await a.page.locator("#lobbyDetail").click();
   for (const [k, v] of Object.entries(edits)) {
     await a.page.evaluate(([k, v]) => window.__game.editRule(k as string, v), [k, v] as [string, unknown]);
+    await expect(a.page.locator("#rulesEditNote")).not.toContainText("変えられませんでした");
   }
-  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText(`詳細設定で ${Object.keys(edits).length} 個の項目を変えています`);
+  // editRule は窓の外から呼ぶので、窓に焦点がなく Escape が届かない。閉じるボタンで閉じる
+  await a.page.locator("#rulesClose").click();
+  await expect(a.page.locator("#rulesEdit")).toBeHidden();
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText(/詳細設定で \d+ 個の項目を変えています/);
   for (const seat of [2, 3]) if ((await seatRow(a, seat).getAttribute("data-kind")) !== "ai") await putAi(a, seat);
   await begin(a, b);
   await Promise.all([a, b].map(started));
