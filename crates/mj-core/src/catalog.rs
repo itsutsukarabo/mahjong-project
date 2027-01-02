@@ -617,7 +617,7 @@ pub const CATALOG: &[Item] = &[
         key: "tiles.set",
         title: "牌の設定（牌の行の列）",
         kind: Kind::TileRows,
-        desc: "牌山の牌を「牌・色・枚数・効果」の行で決める（CUSTOM_TILES_PLAN §2.3、段 2 の T4）。行は `{ tile = \"5p\", color = \"red\", count = 1, effects = [[1, 1]] }` の形。空でなければ、牌山の牌と効果はこの表だけから作り、今の牌のキー（`tiles.manzu`・赤・白ポッチなど）は何もない値でなければ断る。範囲（1 種類 8 枚まで・合計 200 枚まで・効果の数）はエンジンが確かめる。空でない卓の牌譜は版 1.0（LOG_FORMAT §3.1）。観測には入れず、空でない卓では学んだ AI を外す（mj-features の `NOT_OBSERVED`、Q-対戦-8 の答え）。空の時はルールの木の葉のキーに出さない（[`crate::rules::OMITTED_WHEN_EMPTY`]）。2026-12-31 に足した。足す前の動作は空",
+        desc: "牌山の牌を「牌・色・枚数・効果」の行で決める（CUSTOM_TILES_PLAN §2.3、段 2 の T4）。行は `{ tile = \"5p\", color = \"red\", count = 1, effects = [[1, 1]] }` の形。空でなければ、牌山の牌と効果はこの表だけから作り、今の牌のキー（赤・白ポッチなど）は何もない値でなければ断る。`tiles.manzu` は読まない（どの値でもよい。Q-フィーバー-27 の答え b）。範囲（1 種類 8 枚まで・合計 200 枚まで・効果の数）はエンジンが確かめる。空でない卓の牌譜は版 1.0（LOG_FORMAT §3.1）。観測には入れず、空でない卓では学んだ AI を外す（mj-features の `NOT_OBSERVED`、Q-対戦-8 の答え）。空の時はルールの木の葉のキーに出さない（[`crate::rules::OMITTED_WHEN_EMPTY`]）。2026-12-31 に足した。足す前の動作は空",
         default: "[]",
         related: &["tiles.manzu", "tiles.red_fives.m", "tiles.pocchi"],
         play: true,

@@ -655,12 +655,14 @@ W1 は `pile[live_end − 1]`・`pile[live_end − 3]`・… をめくる案だ�
 | T4e | `tiles.set` と北抜き：種類 × 色の抜き（§5.5、Q26〜Q34 の答え）。効果 4・5 を made に、牌を持つ抜きの行動 `KitaPai`・`KitaPaiFrom`（番号なし）、抜いた牌の列、効果 4・5 の翻（役 `Kita`）、`kita.*` の効き（§5.5 の 3 の表）、効果 5 を一部の色だけに付けた時の和了の枚数の別の道（Q34）、RuleBot の抜く順（Q29。作る前にオーナーに知らせる）。`validate` の「kita.mode is not supported with tiles.set yet」を外し、`kita.tiles`・`dora_per_kita` が既定でなければ断る | 変えない（`tiles.set` が空なら今の抜きの道。毎手通る所なので、速さの線を特に見る） | 金の北だけ抜けて黒の北はふつうの字牌、抜きの翻とドラの数え（§5.5 の 4 の例）、`kita.*` の表の行ごと、Q31 のロン、Q34 の和了の枚数、今の形で書いた P と新しい形で書いた P′ の牌譜の kita の行がバイトで同じ（§5.5 の 6）、RuleBot の自己対戦（北抜きのある `tiles.set` の卓） |
 | T5 | 新しいアリス（§6）と効果 3、リーチのみの役満の戻しを今のアリスだけに | 変えない | めくる位置（§6.2 の表の全部の行を、手で組んだ山で）、ヒットの祝儀、フィーバーのテストがそのまま |
 | T6 | 自動ツモの新しい道（§7） | 変えない | 選び方の 3 つの段、黒の牌だけ |
-| T7 | （段 1 で mj-core に置くと決まったら）つられて変わる項目を直す道（下） | 変えない | 全部の項目・値で、直した後が `validate` を通る |
+| T7 | （段 1 で mj-core に置くと決まったら）つられて変わる項目を直す道（下）。**作らない**（Q-フィーバー-29 の答え a、オーナー 2027-01-02。下の注） | 変えない | 全部の項目・値で、直した後が `validate` を通る |
 
 - T4 の行にあった「種類 × 色の抜き（§5.5）」は、T4（627a0f2c）で作らずに残し、区切りの番号を決めていなかった（フィーバーの書き落とし）。T4e に移した（Q-フィーバー-19 の答え a、オーナー 2027-01-01）。T4d・T4e も T2〜T7 と同じ決まり（D-147・速さの線・直す前に落ちるテスト）で作る。
 - T4e は i と ii に分けた（オーナー 2027-01-01 11:50、対戦の頼み）。T4e-i は行動 `KitaPai`・`KitaPaiFrom`・表記から行動を探す `Kyoku::choice_named`・エンジンの抜き（§5.5 の 1〜4、Q28・Q29・Q31・Q34）・牌譜の再生の腕（replay.rs）・LOG_FORMAT の 1 文で、validate の「kita.mode is not supported with tiles.set yet」と効果 4・5 の made = false は残す。T4e-ii は、対戦が mj-wasm の game.rs（人の色の抜き）を入れた後に、断りを外して効果 4・5 を made にし、`kita.tiles`・`dora_per_kita` が既定でなければ断る（人の席に `kita:Ng` が出るのに押すと断られ、対局が止まるのを避けるため）。
   - T4e-ii で作った（2027-01-01、対戦の game.rs bb9e3ecb の後）：断りを外し、効果 4・5 を made にした。新しい断りは「tiles.set: kita.mode = nukidora needs a tile with effect 4 or 5」「tiles.set: effect 4 or 5 needs kita.mode = nukidora」（§5.5 の 3 の表の `kita.mode` の行）と、S1 の「tiles.set: kita.tiles must be its plain value with tiles.set」「tiles.set: kita.dora_per_kita must be its plain value with tiles.set」。落ちる対戦のテスト 3 か所と RELATIONS の 2 行は、T4e-ii の commit でフィーバーが直した（Q-フィーバー-25 の答え、オーナー 2027-01-01 23:15。対戦の了解 fever.log 23:03）
 - T6 で作った（2027-01-02、§7）：効果 6 を made にした。牌の設定の卓では、立直した人が効果 6 の牌（種類・色は問わない）をツモったら選択肢はツモ和了だけで、和了牌は和了の形になる種類（`waits_with_fifth`）の黒の牌（色が `plain` で効果のない牌）から、点（裏ドラを含む）→ 和了者の祝儀 → 並び順で選ぶ（`Kyoku::auto_tsumo_win_tile`）。黒の牌が 0 枚の種類と黒の牌に効果のある種類は候補にせず、候補がなければふつうのツモとして続く。替えた効果 6 の牌のほかの効果（翻・祝儀・転落）は、効果を数える牌に入れて効かせる（`Player::auto_tsumo_from`）。牌の設定の卓では `pocchi.auto_tsumo_after_riichi`・`pocchi.win_tile` を読まないので、S1 の「must be its plain value with tiles.set」で断る（言葉の形は今の行のままで、RELATIONS は変えない）。`tile_set_rows_of` は白ポッチの自動ツモを行の効果 6 に入れ、直した卓の `pocchi.auto_tsumo_after_riichi` を false にする（`pocchi.win_tile` が既定でなければ理由に出す）。今の白ポッチ（`tiles.set` が空の卓）の道は変えていない。テストは `crates/mj-core/tests/t6_auto_tsumo.rs`（直す前の main で 8 本とも落ちる）
+- T7 は作らず、段 2 の区切りは T6 で終わり（Q-フィーバー-29 の答え a、オーナー 2027-01-02）。段 1 は案 A（mj-wasm の `rules_edit`、GAME_RULES_EDIT §2.2）に決まり、直す道はそこにあるので、T7 の条件（mj-core に置くと決まったら）は成り立たない。validate の言葉が直し方の表から漏れないことは、mj-wasm の `every_validate_message_is_in_relations` のテストが守る。
+  - 残り：validate の断りに関係ごとの番号を足す形（GAME_RULES_EDIT の Q8 の答え）は、今はしない。要るようになったら、その時にオーナーが決める（Q-フィーバー-29 の b）。
 - 区切りごとに push.sh で検査する（D-147 の A テストを含む）。
 - **牌の項目のキーを消す・名前を変える時**（対戦の GAME_RULES_EDIT §11 の 6 の頼み）：
   - 対戦の「出し方の表」のテストが落ちる。
@@ -696,6 +698,7 @@ W1 は `pile[live_end − 1]`・`pile[live_end − 3]`・… をめくる案だ�
 - 守り：直した後は必ず `Rules::validate` を通る（通らなければ `Err` で理由の一覧）。テストで、カタログの全部の項目・全部の値について、`fix` の答えが `validate` を通ることを確かめる。
 - 画面・1 人の対局・サーバーは mj-wasm 経由で同じ関数を呼ぶ。mj-wasm の口は対戦の持ち物なので、口を足すのは対戦に頼む。
 - 対戦の段 1 の案と重なる所なので、どちらに置くかはオーナーが決める。
+- **決まった（オーナー 2027-01-02、Q-フィーバー-29 の答え a）**：段 1 は案 A（mj-wasm の `rules_edit`、GAME_RULES_EDIT §2.2）に決まり、直す道はそこにあるので、この節の `rules_fix.rs` は作らない（T7 の条件の「mj-core に置くと決まったら」は成り立たない）。validate の言葉が直し方の表から漏れないことは、`every_validate_message_is_in_relations` のテストが守る。
 
 ### 11.2 文字列の形（要件 §8.1 の 2 つ目。段 1 と重なるので案だけ）
 
