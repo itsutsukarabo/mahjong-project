@@ -128,9 +128,12 @@ fn tile_set_validation_refuses_with_a_reason() {
     let mut r = set_sanma(&[]);
     r.tiles.red_fives.p = 1;
     has(&r, "tiles.red_fives must be its plain value");
-    let mut r = set_sanma(&[]);
-    r.tiles.manzu = Manzu::TerminalsOnly;
-    has(&r, "tiles.manzu must be its plain value");
+    // 萬子の値は牌の設定の卓では読まない（どの値でもよい。Q-フィーバー-27 の答え b、オーナー 2027-01-02）
+    for m in [Manzu::TerminalsOnly, Manzu::OnesSevensFiBa] {
+        let mut r = set_sanma(&[]);
+        r.tiles.manzu = m;
+        assert_eq!(r.validate(), Ok(()), "{m:?}");
+    }
     let mut r = set_sanma(&[]);
     r.tiles.copies.insert("1p".into(), 3);
     has(&r, "tiles.copies must be its plain value");
@@ -181,10 +184,14 @@ fn tile_set_validation_refuses_with_a_reason() {
         &set_sanma(&[row("F", TileColor::Pocchi, 1, &[])]),
         "F cannot be pocchi",
     );
-    has(
-        &set_sanma(&[row("3m", TileColor::Fi, 1, &[])]),
-        "3m cannot be fi",
+    // フィ萬・バ萬の行は 3 人の卓だけ（萬子の値は読まない。Q-フィーバー-27 の答え b）
+    assert_eq!(
+        set_sanma(&[row("3m", TileColor::Fi, 1, &[])]).validate(),
+        Ok(())
     );
+    let mut four = set_sanma(&[row("3m", TileColor::Fi, 1, &[])]);
+    four.table.num_players = 4;
+    has(&four, "3m cannot be fi");
     has(
         &set_sanma(&[
             row("5p", TileColor::Gold, 1, &[]),

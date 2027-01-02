@@ -8,7 +8,7 @@
 //! - 手牌：手の中の牌・和了牌・暗槓（4 枚とも）・抜きドラ（FS §2、Q-A8、Q-A25）。赤・虹・白ポッチは区別しない（Q-B9）
 //! - 1 枚ごとに：ヒットを足す → 転落の判定で外れなら転落カウント −1 → −1 になったら終わり（FS §4 の手順 2〜4）
 
-use crate::rules::{AliceFallStart, AliceMode, AliceRules, Manzu, Rules};
+use crate::rules::{AliceFallStart, AliceMode, AliceRules, Rules};
 use crate::tile::{Suit, Tile, TileKind, Variant};
 use crate::wall_layout::FixedRinshan;
 
@@ -158,7 +158,7 @@ pub fn run(mode: AliceMode, fall: u32, row: &[Tile], hand: &[Tile], fi_ba: bool)
 
 /// ルールから：判定の種類 `mode` で、手牌 `hand` に対して `row` をめくる
 pub fn run_with(rules: &Rules, mode: AliceMode, row: &[Tile], hand: &[Tile]) -> AliceRun {
-    let fi_ba = rules.tiles.manzu == Manzu::OnesSevensFiBa;
+    let fi_ba = crate::wall::has_fi_ba(&rules.tiles);
     run(mode, fall_start(&rules.alice, hand), row, hand, fi_ba)
 }
 

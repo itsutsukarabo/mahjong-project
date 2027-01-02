@@ -156,32 +156,6 @@
 - すすめ：a。詳細設定からは起きない確かめで、表の分け方も T2 と同じ。カタログは学習の一覧に触るので、詳細設定が使う段 3 の前でよい。
 - 状態：答え：a。tiles.set の確かめの 9 行と、テストの同じ番号の一覧の 1 行を、フィーバーの T4 の commit で、NotReachable で足してよい。「カタログは段 3 の前に決める」は、誰がいつ決めるかを、問いの箱に書く（段 3 は対戦の持ち物なので、対戦への問いになるなら対戦の節に書く）（オーナー 2026-12-31）
 
-### Q-フィーバー-27：三麻を元にした牌の設定の卓を組めるようにする直し方（2027-01-02 07:55 JST）
-- 項目：オーナーの頼み（2027-01-02 07:50、配信の QA、fever.log 42 行目）。T6 の後、T7 より先
-- 今の形：牌の設定の卓では S1 で `tiles.manzu` に `all` を求める（rules.rs 1416〜1417 行。`terminals_only` は plain でない）。`tile_set_rows_of` は天鳳三麻の `terminals_only` を `all` に替えて行（1m・9m だけ）を作る（rules.rs 2014 行）。対戦の「使う」（tiles_edit）はその卓との差を edits にするので、`tiles.manzu` を変えることになり、天鳳三麻では萬子の欄が固定なので「tiles.manzu cannot be changed in tenhou-sanma (fixed)」で断る（rules_edit.rs 879 行、tiles_edit.rs 827 行のテスト）
-- 牌の設定の卓でエンジンが `tiles.manzu` を読む所（読んだ所）：牌山・ドラの輪（wall.rs 116 行の `dora_kinds_for`）・RuleBot（mj-bots lib.rs 204 行）は表の枚数を読むので、萬子の値に頼らない。読むのは、フィ萬・バ萬の判定（`ones_sevens_fi_ba` だけ）、validate、`kyoku/analysis.rs` 205 行の `kind_exists`（`tiles.copies` が空なら `tiles.manzu` で決める。今の `all` の牌の設定の卓では、ない 2m〜8m を「ある」とみなす）、outlook・analysis の `ShantenCalc::new(rules.tiles.manzu)`（観測の側。牌の設定の卓は NOT_OBSERVED で学んだ AI を外すので、今は使われない［推測：mj-wasm の外し方を読んだ所から］）
-- 案：
-  - a：牌の設定の卓でも `tiles.manzu = terminals_only` を許す（S1 の plain に `terminals_only` も入れる）。代わりに新しい断り「tiles.set: tiles.manzu = terminals_only allows only 1m and 9m」（2m〜8m の行を断る）を足す。`tile_set_rows_of` は `terminals_only` を `all` に替えず、そのまま残す
-    - T4d との合い方：天鳳三麻の行は今と同じ 1m・9m だけで、萬子の値だけが `terminals_only` のままになる。直した卓と元の卓の牌譜が同じことの確かめ（§9）は、萬子の値が元と同じになるので、今より近くなる
-    - D-147：今の 8 つのプリセットは `tiles.set` が空で、validate の牌の設定の枝も `tile_set_rows_of` も通らない。動き・観測・行動・牌譜は変わらない（Ir のベンチの出力が同じことと D-147 の python のテストで確かめる）
-    - 対戦の画面：天鳳三麻で「使う」が通り、1m・9m の行が出る。萬子の欄は固定のまま。行の足しで 2m〜8m を選ぶと、新しい断りで断られる。対戦の持ち物で直す所は、tiles_edit.rs 827 行のテスト（断りを待つ所を「使える」に替える）と、rules_edit.rs の RELATIONS に新しい断りの行 1 つ（Q-フィーバー-25 と同じ形で、私が同じ commit で直してよいか、対戦の了解を取る）。G6 の画面のテスト（web）は、天鳳三麻で「使う」が断られることを待つ所があれば直す［未実測：web は探していない］
-    - 速さの線：validate と `tile_set_rows_of` だけで、局の中の道は変わらない。当たらない見込み［推測］。4 つのベンチで測る
-    - ほかに良くなる所：`kind_exists` と `ShantenCalc` が、三麻の牌の設定の卓でも正しい種類を見る（今の `all` より正しい）
-  - b：牌の設定の卓では `tiles.manzu` を読まない（S1 から外し、どの値でも牌は表だけで決める）。エンジンの中で萬子の値を読む所（`kind_exists`・`ShantenCalc`・validate の萬子の断り）を、全部、表から決める形に直す
-    - T4d：`tile_set_rows_of` は萬子の値を替えなくてよくなる（a と同じく 1m・9m だけの行）
-    - D-147：道を `tiles.set` の有無で分ければ、プリセットは変わらない。ただし直す所が広く、重なる所の `kyoku/analysis.rs` に入る（先に報告が要る）
-    - 対戦の画面：a と同じく「使う」が通り、テスト 827 行を直す。萬子の欄は固定のまま。2m〜8m の行は三麻を元にしても足せる（元の卓の萬子と違う牌ができる）
-    - 速さの線：`ShantenCalc` の作り方の所に手が入るので、a より当たる見込みがある［推測］
-  - c：エンジンは変えず、対戦の「使う」だけが、萬子の欄が固定でも `terminals_only` → `all` の変えを許す（牌の設定に直すための変えとして、ほかの固定の欄は今のまま）
-    - T4d：今のまま
-    - D-147：エンジンは変わらない
-    - 対戦の画面：直すのは全部対戦の持ち物（tiles_edit・rules_edit と、そのテスト）。萬子の値は `all` になり、`kind_exists` は三麻の牌の設定の卓で、ない 2m〜8m を「ある」とみなしたまま
-    - 速さの線：当たらない
-- すすめ：a。直す所がいちばん狭い（エンジンは validate と `tile_set_rows_of` だけ）。三麻の牌の設定の卓でも萬子の値が本当の牌と合うので、b・c で残る食い違い（`all` なのに 2m〜8m がない）が出ない
-- 決まった後：テスト（天鳳三麻を元にした牌の設定の卓が組めて、色の付いた北を抜いて和了れる。直す前の形で落ちる）を付けて作る。テストの形は、mj-core では `tile_set_rows_of(tenhou_sanma ＋ 銀の北)` が問題なしで、その卓で銀の北を抜いて和了る局。mj-wasm では tenhou-sanma で「使う」が通ること
-- 答えを待つ間：T6 の push.sh の検査と CI を見張る。T7 には進まない（頼みのとおり、これが先）
-- 状態：答え待ち
-
 ## 対戦
 
 ### Q-対戦-1：サーバーの推論の上限 10 秒をどうするか（2026-12-31 04:55 JST）

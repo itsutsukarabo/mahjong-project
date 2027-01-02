@@ -1335,7 +1335,10 @@ impl Rules {
         }
         // R4（4 人なら萬子は全部）は外した（オーナー 2026-12-28）：エンジンの限りではない（4 人の terminals_only で打てる。
         // テスト `crates/mj-core/tests/people_relations.rs`）
-        if self.tiles.manzu == Manzu::TerminalsOnly && self.tiles.red_fives.m != 0 {
+        // 牌の設定 `tiles.set` の卓では萬子の値を読まない（牌は表だけで決める。Q-フィーバー-27 の答え b、オーナー 2027-01-02）。
+        // 下の萬子の値の断りは、どれも表が空の卓だけ
+        let keys_decide = self.tiles.set.is_empty();
+        if keys_decide && self.tiles.manzu == Manzu::TerminalsOnly && self.tiles.red_fives.m != 0 {
             errs.push(
                 &["tiles.manzu", "tiles.red_fives.m"],
                 "tiles.red_fives.m must be 0 when 5m is not used".into(),
@@ -1383,7 +1386,10 @@ impl Rules {
                 );
             }
         }
-        if t.manzu == Manzu::TerminalsOnly && (t.red_sevens.m != 0 || t.rainbow_sevens.m != 0) {
+        if keys_decide
+            && t.manzu == Manzu::TerminalsOnly
+            && (t.red_sevens.m != 0 || t.rainbow_sevens.m != 0)
+        {
             errs.push(
                 &[
                     "tiles.manzu",
@@ -1397,13 +1403,13 @@ impl Rules {
         if t.pocchi > 4 {
             errs.push(&["tiles.pocchi"], "tiles.pocchi must be <= 4".into());
         }
-        if t.manzu == Manzu::OnesSevensFiBa && n != 3 {
+        if keys_decide && t.manzu == Manzu::OnesSevensFiBa && n != 3 {
             errs.push(
                 &["table.num_players", "tiles.manzu"],
                 "tiles.manzu = ones_sevens_fi_ba is for 3 players".into(),
             );
         }
-        if t.manzu == Manzu::OnesSevensFiBa && t.red_fives.m != 0 {
+        if keys_decide && t.manzu == Manzu::OnesSevensFiBa && t.red_fives.m != 0 {
             errs.push(
                 &["tiles.manzu", "tiles.red_fives.m"],
                 "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)".into(),
@@ -1411,10 +1417,10 @@ impl Rules {
         }
         // 段 2 の T4：牌の設定（CUSTOM_TILES_PLAN §2.3・§2.4・§5.1・§5.4。今のプリセットはどれも空で、ここを通らない）
         if !t.set.is_empty() {
-            // S1（Q2 の答え）：今の牌のキーは何もない値（フィーバーのキー manzu = ones_sevens_fi_ba・kokushi_only・seven_as_nine は一緒に書ける）
+            // S1（Q2 の答え）：今の牌のキーは何もない値（フィーバーのキー kokushi_only・seven_as_nine は一緒に書ける）。
+            // `tiles.manzu` は読まないので、どの値でもよい（Q-フィーバー-27 の答え b：三麻を元にした卓でも萬子を全部入れられる）
             let plain_marks = RedFives { m: 0, p: 0, s: 0 };
             for (key, plain) in [
-                ("tiles.manzu", t.manzu != Manzu::TerminalsOnly),
                 ("tiles.red_fives", t.red_fives == plain_marks),
                 ("tiles.red_sevens", t.red_sevens == plain_marks),
                 ("tiles.rainbow_sevens", t.rainbow_sevens == plain_marks),
@@ -1485,9 +1491,8 @@ impl Rules {
                 };
                 let v = r.color.variant();
                 let fi_ba = matches!(v, Variant::Fi | Variant::Ba);
-                if crate::tile::Tile::colored(k, v).is_none()
-                    || (fi_ba && t.manzu != Manzu::OnesSevensFiBa)
-                {
+                // フィ萬・バ萬は 3 人の卓だけ（今のキーの卓の `ones_sevens_fi_ba is for 3 players` と同じ。萬子の値は読まない）
+                if crate::tile::Tile::colored(k, v).is_none() || (fi_ba && n != 3) {
                     errs.push(
                         &["tiles.set"],
                         format!("tiles.set: {} cannot be {}", r.tile, r.color.as_str()),
@@ -1636,7 +1641,10 @@ impl Rules {
         }
         // 段 F1-2：形に使えない牌・国士無双だけの牌・7 の読み替え
         for x in &t.dead {
-            if matches!(x, DeadTile::Fi | DeadTile::Ba) && t.manzu != Manzu::OnesSevensFiBa {
+            if keys_decide
+                && matches!(x, DeadTile::Fi | DeadTile::Ba)
+                && t.manzu != Manzu::OnesSevensFiBa
+            {
                 errs.push(
                     &["tiles.dead", "tiles.manzu"],
                     format!(
@@ -1807,11 +1815,21 @@ impl Rules {
                 "yaku.extra_yakuman chiitoi_three_quads needs yaku.chiitoi_quads >= 1".into(),
             );
         }
-        if !t.seven_as_nine.is_empty() && t.manzu != Manzu::OnesSevensFiBa {
+        if keys_decide && !t.seven_as_nine.is_empty() && t.manzu != Manzu::OnesSevensFiBa {
             errs.push(
                 &["tiles.seven_as_nine", "tiles.manzu"],
                 "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)".into(),
             );
+        }
+        // 牌の設定の卓は、萬子の値ではなく表で決める（Q-フィーバー-27 の答え b）：7 を 9 と読むのは、表に 8m・9m がない時だけ
+        if !keys_decide && !t.seven_as_nine.is_empty() {
+            let c = crate::wall::kind_copies(t);
+            if c[7] > 0 || c[8] > 0 {
+                errs.push(
+                    &["tiles.seven_as_nine", "tiles.set"],
+                    "tiles.set: tiles.seven_as_nine needs no 8m, 9m in tiles.set".into(),
+                );
+            }
         }
         // R15（4 人なら北抜きなし）は外した（オーナー 2026-12-28）：4 人の北抜きで打てる。北の役は `kita.north_as_meld` のとおり
         // （手牌の北の刻子は、自風・場風なら役牌。抜いた北には何枚でも役がない。テスト `crates/mj-core/tests/people_relations.rs`）
@@ -1832,7 +1850,7 @@ impl Rules {
                 }
                 // フィ萬・バ萬は、その牌のある山だけ（ふつうの 3m・5m は抜きドラにできない）
                 let fi_ba = matches!(x, KitaTile::Fi | KitaTile::Ba);
-                if fi_ba && t.manzu != Manzu::OnesSevensFiBa {
+                if keys_decide && fi_ba && t.manzu != Manzu::OnesSevensFiBa {
                     errs.push(
                         &["kita.tiles", "tiles.manzu"],
                         format!(
@@ -2010,10 +2028,9 @@ pub fn tile_set_rows_of(rules: &Rules) -> TileSetRowsOf {
     };
     let mut r = rules.clone();
     r.tiles.set = rows.clone();
-    // S1：今の牌のキーは何もない値（萬子の ones_sevens_fi_ba・kokushi_only・seven_as_nine はフィーバーの決まりなのでそのまま）
-    if r.tiles.manzu == Manzu::TerminalsOnly {
-        r.tiles.manzu = Manzu::All;
-    }
+    // S1：今の牌のキーは何もない値（kokushi_only・seven_as_nine はフィーバーの決まりなのでそのまま）。
+    // `tiles.manzu` は牌の設定の卓では読まないので替えない（天鳳三麻から作った行は 1m・9m のまま。人が 2m〜8m の行を足せる。
+    // 萬子の欄が固定の卓でも、対戦の「使う」で萬子の値が変わらない。Q-フィーバー-27 の答え b、オーナー 2027-01-02）
     let plain = RedFives { m: 0, p: 0, s: 0 };
     r.tiles.red_fives = plain.clone();
     r.tiles.red_sevens = plain.clone();

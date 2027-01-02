@@ -727,6 +727,13 @@ pub const RELATIONS: &[Relation] = {
             "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)",
             NotReachable,
         ),
+        // 牌の設定の卓は萬子の値を読まず、表で決める（Q-フィーバー-27 の答え b）。seven_as_nine は詳細設定に出さない
+        rel(
+            "R27",
+            "tiles.set+tiles.seven_as_nine",
+            "tiles.set: tiles.seven_as_nine needs no 8m, 9m in tiles.set",
+            NotReachable,
+        ),
         rel(
             "R16",
             "kita.mode+kita.tiles",

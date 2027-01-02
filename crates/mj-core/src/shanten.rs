@@ -208,6 +208,16 @@ impl ShantenCalc {
         for k in 0..NUM_KINDS {
             calc.in_use[k] = calc.copies[k] > 0;
         }
+        // 牌の設定 `tiles.set` の卓は萬子の値を読まない（Q-フィーバー-27 の答え b）：字牌と同じに数える種類（順子に入らない種類）を、
+        // 萬子の値ではなく表の枚数から決める。数牌は、使える種類が 3 つ続く所に入らなければ順子を作れない。
+        // 表が空の卓は今のまま（萬子の値の `terminals_only` の 1m・9m だけ）
+        if !rules.tiles.set.is_empty() {
+            let in_use = calc.in_use;
+            for (k, alone) in calc.honor_like.iter_mut().enumerate() {
+                let run = |lo: usize| lo / 9 == (lo + 2) / 9 && (lo..lo + 3).all(|j| in_use[j]);
+                *alone = k >= 27 || !(k.saturating_sub(2)..=k).any(|lo| lo < 25 && run(lo));
+            }
+        }
         let forms = Forms::of(rules);
         if forms.is_plain() {
             return calc;

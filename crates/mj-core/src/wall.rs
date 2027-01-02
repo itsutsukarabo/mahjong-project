@@ -43,6 +43,21 @@ impl WallSpec {
     }
 }
 
+/// フィ萬・バ萬のある卓か。今のキーの卓は `tiles.manzu = "ones_sevens_fi_ba"`、牌の設定 `tiles.set` の卓は、表にフィ萬・バ萬の行が
+/// あること（牌の設定の卓では萬子の値を読まず、牌は表だけで決める。Q-フィーバー-27 の答え b、オーナー 2027-01-02）
+pub fn has_fi_ba(tiles: &TileRules) -> bool {
+    if tiles.set.is_empty() {
+        return tiles.manzu == Manzu::OnesSevensFiBa;
+    }
+    tiles.set.iter().any(|r| {
+        r.count > 0
+            && matches!(
+                r.color,
+                crate::rules::TileColor::Fi | crate::rules::TileColor::Ba
+            )
+    })
+}
+
 /// その種類の牌がこのルールで使われるか。
 pub fn kind_in_use(manzu: Manzu, k: TileKind) -> bool {
     match (manzu, k.suit(), k.num()) {
@@ -119,8 +134,9 @@ pub fn dora_kinds_for(rules: &crate::rules::Rules, indicator: TileKind) -> Vec<T
     if rules.tiles.set.is_empty() {
         return dora_kinds_from_indicator(manzu, indicator);
     }
-    if manzu == Manzu::OnesSevensFiBa && indicator.suit() == Some(Suit::Man) {
-        return dora_kinds_from_indicator(manzu, indicator);
+    // 牌の設定の卓のフィ萬・バ萬は、萬子の値ではなく表にあるかで決める（Q-フィーバー-27 の答え b）
+    if has_fi_ba(&rules.tiles) && indicator.suit() == Some(Suit::Man) {
+        return dora_kinds_from_indicator(Manzu::OnesSevensFiBa, indicator);
     }
     let copies = kind_copies(&rules.tiles);
     let (start, len) = match indicator.index() {

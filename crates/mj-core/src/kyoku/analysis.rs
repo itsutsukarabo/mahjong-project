@@ -201,8 +201,9 @@ const FIVE_KINDS: [usize; 3] = [4, 13, 22];
 
 /// ルールで使う牌か（牌山の牌の集合と同じ判定：その種類の牌が 1 枚以上ある、[`crate::wall::kind_copies`]。D-171）
 fn kind_exists(rules: &Rules, k: usize) -> bool {
-    if rules.tiles.copies.is_empty() {
-        // 上書きのないルールは `tiles.manzu` だけで決まる（同じ答え。表を作らない）
+    if rules.tiles.copies.is_empty() && rules.tiles.set.is_empty() {
+        // 上書きのないルールは `tiles.manzu` だけで決まる（同じ答え。表を作らない）。牌の設定の卓は萬子の値を読まず、表の枚数で決める
+        // （Q-フィーバー-27 の答え b。前は三麻を元にした卓で萬子の値 `all` を読み、ない 2m〜8m を「ある」とみなしていた）
         return crate::wall::kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"));
     }
     crate::wall::kind_copies(&rules.tiles)[k] > 0

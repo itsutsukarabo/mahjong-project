@@ -47,10 +47,11 @@ fn setup_of(ks: &Value) -> Result<KyokuSetup, String> {
     kyoku_setup(ks).map_err(|e| e.to_string())
 }
 
-/// 判断した席 `seat` の、今の局面での本当の値
+/// 判断した席 `seat` の、今の局面での本当の値。`by_table` は牌の設定 `tiles.set` の卓（待ちを表にある牌で数える）
 fn point_truth(
     k: &Kyoku,
     calc: &ShantenCalc,
+    by_table: bool,
     in_use: &[bool; NUM_KINDS],
     d: &ReplayedDecision,
 ) -> Value {
@@ -67,7 +68,11 @@ fn point_truth(
         let melds = k.melds(p);
         let open = melds.iter().any(|m| m.kind != MeldKind::Ankan);
         let total: u32 = hand.iter().map(|&x| u32::from(x)).sum();
-        let waits = if total % 3 == 1 {
+        // 牌の設定の卓は、表にない種類・手に全部ある種類を待ちにしない（`agari::waits` は表を見ない。Q-フィーバー-27 の答え b、
+        // オーナー 2027-01-02）。表が空の卓は今のまま
+        let waits = if total % 3 == 1 && by_table {
+            calc.waits(&hand, !open)
+        } else if total % 3 == 1 {
             agari::waits(&hand, !open)
         } else {
             0
@@ -157,7 +162,14 @@ pub fn predict_truth(jsonl: &str, keys_json: &str) -> Result<String, String> {
     let gs = events.first().ok_or("empty log")?;
     let rules: Rules =
         serde_json::from_value(gs["rules"].clone()).map_err(|e| format!("rules: {e}"))?;
-    let calc = ShantenCalc::new(rules.tiles.manzu);
+    // 牌の設定 `tiles.set` の卓は萬子の値を読まず、表の枚数から数える（RuleBot と同じ分け方。Q-フィーバー-27 の答え b、
+    // オーナー 2027-01-02）。表が空の卓（今の 8 つのプリセット）は今のまま
+    let by_table = !rules.tiles.set.is_empty();
+    let calc = if by_table {
+        ShantenCalc::for_rules(&rules)
+    } else {
+        ShantenCalc::new(rules.tiles.manzu)
+    };
     let rules = Arc::new(rules);
     let mut by_kyoku: BTreeMap<i64, Vec<&Value>> = BTreeMap::new();
     for e in &events {
@@ -194,7 +206,7 @@ pub fn predict_truth(jsonl: &str, keys_json: &str) -> Result<String, String> {
                     )
                 })?;
                 if wanted.contains(&(ki, last, d.seat)) {
-                    points.push(point_truth(&k, &calc, &in_use, rd));
+                    points.push(point_truth(&k, &calc, by_table, &in_use, rd));
                 }
                 acts.push((d.seat, rd.chosen));
             }
@@ -402,5 +414,95 @@ mod tests {
         ))
         .expect("sample");
         assert!(predict_truth(&log, "[]").is_err());
+    }
+
+    /// 牌の設定 `tiles.set` の卓を RuleBot に打たせた牌譜（全情報版の JSONL）
+    fn set_table_log(rules: &mj_core::rules::Rules, seed: u64) -> String {
+        use mj_bots::{Player, RuleBot};
+        use mj_core::game::{Game, WallSource};
+        use mj_log::write::{GameMeta, game_log};
+        let mut bot = RuleBot::new(rules);
+        let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+        while !g.is_over() {
+            let ds = g.decisions().to_vec();
+            let acts = bot.act(g.current_kyoku(), &ds);
+            g.step(&acts).expect("legal");
+        }
+        let meta = GameMeta::new(
+            format!("set-{seed}"),
+            (0..3).map(|i| format!("rulebot-{i}")).collect(),
+            "0.1.0".into(),
+            "fixture".into(),
+        );
+        game_log(&g, &meta, &mut |k| format!("{:032x}", 0x5e70 + k))
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Q-フィーバー-27 の答え b（オーナー 2027-01-02 10:50・11:10）：牌の設定の卓では、本当の値の向聴・待ちを表にある牌で数える
+    /// （萬子の値を読まない）。天鳳三麻を元にした卓（萬子は 1m・9m だけ、萬子の値は terminals_only のまま）と、それに 2m〜8m の行を
+    /// 足した卓（三麻で萬子が全部ある卓）の、全部の判断ポイントの他家で確かめる
+    #[test]
+    fn a_tile_set_table_counts_shanten_and_waits_by_the_table() {
+        use mj_core::rules::{TileColor, TileSetRow, presets, tile_set_rows_of};
+        use mj_core::shanten::ShantenCalc;
+        use mj_core::tile::Tile;
+        let sanma = tile_set_rows_of(&presets::tenhou_sanma()).rules;
+        let mut all = sanma.clone();
+        for n in 2..=8 {
+            all.tiles.set.push(TileSetRow {
+                tile: format!("{n}m"),
+                color: TileColor::Plain,
+                count: 4,
+                effects: vec![],
+            });
+        }
+        for (rules, manzu_waits) in [(sanma, false), (all, true)] {
+            rules.validate().expect("valid");
+            let copies = mj_core::wall::kind_copies(&rules.tiles);
+            let calc = ShantenCalc::for_rules(&rules);
+            let log = set_table_log(&rules, 7);
+            let all_points =
+                mj_log::replay::replay(&mj_log::parse_jsonl(&log).expect("parse")).expect("replay");
+            let keys: Vec<(i64, u64, u8)> = all_points
+                .iter()
+                .map(|d| (d.kyoku_idx, d.event_idx, d.seat))
+                .collect();
+            let v: Value = serde_json::from_str(
+                &predict_truth(&log, &serde_json::to_string(&keys).unwrap()).expect("truth"),
+            )
+            .unwrap();
+            let mut seen_manzu_wait = false;
+            let mut opponents = 0;
+            for p in v["points"].as_array().unwrap() {
+                for o in p["opponents"].as_array().unwrap() {
+                    opponents += 1;
+                    let mut hand = [0u8; 34];
+                    for x in o["hand"].as_array().unwrap() {
+                        let t: Tile = x[0].as_str().unwrap().parse().unwrap();
+                        hand[t.kind().index()] = x[1].as_u64().unwrap() as u8;
+                    }
+                    let total = o["tiles"].as_u64().unwrap() as u8;
+                    let melds = (14 - total) / 3;
+                    assert_eq!(
+                        o["shanten"].as_i64().unwrap(),
+                        i64::from(calc.shanten(&hand, melds)),
+                        "{o}"
+                    );
+                    for w in o["waits"].as_array().unwrap() {
+                        let k: Tile = w.as_str().unwrap().parse().unwrap();
+                        let i = k.kind().index();
+                        // ない牌（表にない種類・手に全部ある種類）を待ちにしない
+                        assert!(copies[i] > 0 && hand[i] < copies[i], "{w} {o}");
+                        seen_manzu_wait |= (1..8).contains(&i);
+                    }
+                }
+            }
+            assert!(opponents > 100, "{opponents}");
+            // 萬子を全部入れた卓では、2m〜8m の待ちも出る（ある牌を「ない」と見ない）。1m・9m だけの卓では出ない
+            assert_eq!(seen_manzu_wait, manzu_waits);
+        }
     }
 }

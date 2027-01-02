@@ -203,7 +203,7 @@ impl SeatView {
             )
         };
         // アリスの手牌（手・和了牌・暗槓・抜きドラ）の種類ごとの枚数
-        let fi_ba = rules.tiles.manzu == crate::rules::Manzu::OnesSevensFiBa;
+        let fi_ba = crate::wall::has_fi_ba(&rules.tiles);
         let mut base_hand = hand;
         for s in &self.sets {
             if s.kind == OpenKind::Ankan {

@@ -400,19 +400,20 @@ test("the tile settings group (GAME_TILES_UI §1, 段 3): folded under 牌と王
   expect(errors).toEqual([]);
 });
 
-test("the tile settings group on tenhou-sanma: 牌の設定を使う is refused with the engine's reason (the fixed manzu), and nothing changes (Q-対戦-10 の答えの (1))", async ({ page }) => {
+test("the tile settings group on tenhou-sanma: 牌の設定を使う goes through without changing the fixed manzu (Q-フィーバー-27 の答え b)", async ({ page }) => {
   await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
   const errors = await open(page, "&rules=tenhou-sanma");
   await page.locator("#rulesOpen").click();
   await page.locator("#tilesGroup .fold").click();
   await expect(page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 108 枚");
   await page.locator("#tilesUse").click();
-  // 断りの理由はエンジンの言葉のまま。北抜き × tiles.set の断りはフィーバーの T4e-ii（10f73225）で外れ、今は天鳳三麻の萬子の欄が固定なので
-  // 断る（Q-フィーバー-25 の (4)。画面から使えないのは前と同じ）
-  await expect(page.locator("#rulesEditNote")).toContainText("変えられませんでした：");
-  await expect(page.locator("#rulesEditNote")).toContainText("tiles.manzu cannot be changed in tenhou-sanma (fixed)");
-  await expect(page.locator("#tilesGroup .tilesNow")).toContainText("今の牌の形");
-  await expect(page.locator("#rulesNow")).toHaveText("");
-  await expect(page.locator("#rulesNotice")).toBeHidden();
+  // 牌の設定の卓は萬子の値を読まず、tile_set_rows_of も萬子の値を替えない（フィーバーの Q-フィーバー-27 の答え b）ので、萬子の欄が固定でも通る。
+  // 知らせるのは赤 5 の 2 つ（5p・5s の 1 → 0）だけで、萬子の欄は出ない
+  await expect(page.locator("#rulesNoticeList li")).toHaveCount(2);
+  await expect(page.locator("#rulesNoticeList")).not.toContainText("萬子");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#rulesEditNote")).not.toContainText("変えられませんでした");
+  await expect(page.locator("#tilesGroup .tilesNow")).toContainText("牌の設定を使っています");
+  await expect(page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 108 枚");
   expect(errors).toEqual([]);
 });

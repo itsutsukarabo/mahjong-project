@@ -2989,7 +2989,7 @@ impl Kyoku {
         let mut fall_tiles = hand.clone();
         fall_tiles.extend(p.auto_tsumo_from);
         let fall = table.site_sum(Site::AliceFall, &fall_tiles, &Position::default());
-        let fi_ba = self.rules.tiles.manzu == crate::rules::Manzu::OnesSevensFiBa;
+        let fi_ba = crate::wall::has_fi_ba(&self.rules.tiles);
         Some(crate::alice::run(mode, fall, &row, &hand, fi_ba))
     }
 

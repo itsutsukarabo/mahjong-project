@@ -977,9 +977,26 @@ mod tests {
             edit(&t, "tenhou-yonma", &y.edits, &Op::Stop).unwrap_err(),
             "牌の設定を使っていません"
         );
-        // 天鳳三麻：萬子の欄（tiles.manzu）が詳細設定で固定なので、今の牌を行に直せず断る（T4e-ii で北抜きの断りを外した後）
-        let no = edit(&t, "tenhou-sanma", &e, &Op::Use).unwrap_err();
-        assert_eq!(no, "tiles.manzu cannot be changed in tenhou-sanma (fixed)");
+        // 天鳳三麻：牌の設定の卓は萬子の値を読まず、`tile_set_rows_of` も萬子の値を替えない（Q-フィーバー-27 の答え b）ので、
+        // 萬子の欄が詳細設定で固定でも「使う」が通る。行は 1m・9m だけで、萬子の値は terminals_only のまま
+        let s = edit(&t, "tenhou-sanma", &e, &Op::Use).unwrap();
+        assert_eq!(
+            s.rules.tiles.set,
+            tile_set_rows_of(&t.preset("tenhou-sanma").unwrap()).rows
+        );
+        assert_eq!(s.rules.tiles.manzu, mj_core::rules::Manzu::TerminalsOnly);
+        assert!(s.edits.contains_key(TILES_SET));
+        assert!(!s.edits.contains_key("tiles.manzu"), "{:?}", s.edits);
+        // 知らせるのは赤 5 の 2 つ（5p・5s の 1 → 0）だけで、萬子の欄は出ない
+        let keys: Vec<&str> = s.fixed.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["tiles.red_fives.p", "tiles.red_fives.s"],
+            "{:?}",
+            s.fixed
+        );
+        assert_eq!(TileTable::of(&s.rules.tiles).tiles().len(), 108);
+        assert_eq!(s.rules.validate(), Ok(()));
         // 行の操作の口に使う・やめるは来ない
         assert!(apply(&[], &Op::Use).is_err());
     }
