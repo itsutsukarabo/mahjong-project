@@ -26,10 +26,10 @@ for (const scene of ["start", "melds"])
       const r = await page.evaluate(() => {
         const s = document.querySelector<HTMLElement>("#screen")!.getBoundingClientRect();
         const c = document.querySelector<HTMLElement>(".fx-host-center3d .center")!.getBoundingClientRect();
-        return { s: [s.left, s.top, s.right, s.bottom], c: [c.left, c.top, c.right, c.bottom] };
+        return { s: { l: s.left, t: s.top, r: s.right, b: s.bottom }, c: { l: c.left, t: c.top, r: c.right, b: c.bottom } };
       });
-      expect(r.c[0]).toBeGreaterThanOrEqual(r.s[0]);
-      expect(r.c[1]).toBeGreaterThanOrEqual(r.s[1]);
-      expect(r.c[2]).toBeLessThanOrEqual(r.s[2]);
-      expect(r.c[3]).toBeLessThanOrEqual(r.s[3]);
+      expect(r.c.l).toBeGreaterThanOrEqual(r.s.l);
+      expect(r.c.t).toBeGreaterThanOrEqual(r.s.t);
+      expect(r.c.r).toBeLessThanOrEqual(r.s.r);
+      expect(r.c.b).toBeLessThanOrEqual(r.s.b);
     });
