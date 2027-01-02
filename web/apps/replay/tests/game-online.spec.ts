@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { initSync, TableSession } from "@mj/engine/wasm";
+import { initSync, TableSession, tiles_edit } from "@mj/engine/wasm";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { expect, hang, test } from "./guard";
 import { writeFakeModel } from "../../game-server/tests/fake-model";
@@ -1726,6 +1726,110 @@ test("a friend room of tenhou-yonma with a tile set and a gold north (C2 (i)): 2
   expect(lines(a).filter((e) => e.type === "kita" && e.pai === "Ng" && seats.includes(e.actor as number)).length).toBeGreaterThan(0);
   expect(lines(a).some((e) => e.type === "game_end")).toBe(true);
   for (const s of [a, b]) expect(await s.page.evaluate(() => (window as unknown as { faceless: string[] }).faceless)).toEqual([]);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+/** 天鳳三麻で「牌の設定を使う」を押し、2m〜8m の黒を 0 枚から 4 枚ずつにした edits（画面と同じ道：mj-wasm の tiles_edit。C3） */
+function sanmaManzuEdits(): Record<string, unknown> {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  let edits: Record<string, unknown> = { "table.length": "hanchan" };
+  const step = (op: Record<string, unknown>) => {
+    const r = JSON.parse(tiles_edit("tenhou-sanma", JSON.stringify(edits), JSON.stringify(op))) as { ok: boolean; edits?: Record<string, unknown>; refused?: unknown };
+    if (!r.ok) throw new Error(`refused: ${JSON.stringify(op)} ${JSON.stringify(r.refused)}`);
+    edits = r.edits!;
+  };
+  step({ op: "use" });
+  for (let n = 2; n <= 8; n++) step({ op: "count", tile: `${n}m`, color: "plain", count: 4 });
+  return edits;
+}
+
+const middleManzu = /^[2-8]m/;
+
+/** sanmaManzuEdits の半荘で、人 2 人のどの座り方（3 通り）でも、人が 2m〜8m を切る種（AI の席は RuleBot、人はツモ切り・和了） */
+function sanmaManzuSeed(edits: Record<string, unknown>): string {
+  const cut = (seed: string, people: number[]) => {
+    const s = new TableSession(JSON.stringify({ rules: { base: "tenhou-sanma", edits }, seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length: "hanchan", time: null }), new Uint8Array(people));
+    while (!s.is_over()) {
+      const humans = JSON.parse(s.humans()) as [number, string[]][];
+      const bots = (JSON.parse(s.opponents()) as [number, string[]][]).map(([x]): [number, string] => [x, s.rulebot(x)]);
+      s.act(JSON.stringify([...humans.map(([x, c]): [number, string] => [x, nukiFirst(c)]), ...bots]));
+    }
+    const ok = s
+      .finished_log()
+      .split("\n")
+      .filter((l) => l.trim())
+      .some((l) => {
+        const e = JSON.parse(l) as { type: string; actor?: number; pai?: string };
+        return e.type === "dahai" && middleManzu.test(e.pai ?? "") && people.includes(e.actor!);
+      });
+    s.free();
+    return ok;
+  };
+  const sets = [[0, 1], [0, 2], [1, 2]];
+  for (let n = 1; n < 300; n++) if (sets.every((p) => cut(`0x${n.toString(16)}`, p))) return `0x${n.toString(16)}`;
+  throw new Error("no such game");
+}
+
+test("a friend room of tenhou-sanma with a tile set that adds 2m〜8m (C3, C2 (iii)): the host presses 牌の設定を使う and raises 2m〜8m from 0 to 4 in the window, 2 people and 1 RuleBot play a hanchan to the end, and a person cuts a middle manzu", async ({ browser }) => {
+  test.setTimeout(hang(1_200_000));
+  const edits = sanmaManzuEdits();
+  const at = await serve({ MJ_GS_TEST_WIN: "1000", MJ_GS_TEST_SEED: sanmaManzuSeed(edits) });
+  const a = await host(browser, "主", { at, rules: "tenhou-sanma", length: "hanchan" });
+  const b = await guest(browser, a.url, "友");
+  // 天鳳三麻の「牌の設定を使う」は通る（萬子の欄が固定でも。Q-フィーバー-27 の答え b）。赤 5 の 2 つを 0 にしたと知らせる
+  await a.page.locator("#lobbyDetail").click();
+  await a.page.locator("#tilesGroup .fold").click();
+  await expect(a.page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 108 枚");
+  await a.page.locator("#tilesUse").click();
+  await expect(a.page.locator("#rulesNoticeList li")).toHaveCount(2);
+  await a.page.locator("#rulesNoticeOk").click();
+  // 2m〜8m の黒の行は 0 枚で出ていて、窓の欄で 4 枚にできる（1 つ変えるたびにエンジンへ）
+  for (let n = 2; n <= 8; n++) {
+    const count = tileRowOf(a.page, `${n}m`, "plain").locator("input.tileCount");
+    await expect(count).toHaveValue("0");
+    await count.fill("4");
+    await count.dispatchEvent("change");
+    await expect(tileRowOf(a.page, `${n}m`, "plain").locator("input.tileCount")).toHaveValue("4");
+    await expect(a.page.locator("#rulesEditNote")).not.toContainText("変えられませんでした");
+  }
+  await expect(a.page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 136 枚");
+  await a.page.locator("#rulesClose").click();
+  await expect(a.page.locator("#rulesEdit")).toBeHidden();
+  // 見る人の窓にも同じ行（5m の黒 4 枚）が出る
+  await b.page.locator("#lobbyDetail").click();
+  await b.page.locator("#tilesGroup .fold").click();
+  await expect(tileRowOf(b.page, "5m", "plain").locator("input.tileCount")).toHaveValue("4");
+  await expect(b.page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 136 枚");
+  await b.page.locator("#rulesClose").click();
+  await begin(a, b);
+  await Promise.all([a, b].map(started));
+  // 画面で作ったルールが、種を探した edits を全部含む（同じ山になる。ほかは部屋の持ち時間の time.* だけで、山に効かない）
+  expect(await a.page.evaluate(() => window.__game.config()!.rules)).toEqual({ base: "tenhou-sanma", edits: expect.objectContaining(edits) });
+  const play = async (s: Screen) => {
+    for (;;) {
+      const h = await s.page.waitForFunction(
+        () => {
+          const g = window.__game;
+          if (!document.getElementById("crash")!.hidden) return "crash";
+          if (g.over()) return "over";
+          return g.choices() ? "play" : null;
+        },
+        null,
+        { timeout: hang(60_000) },
+      );
+      const what = await h.jsonValue();
+      if (what === "over") return;
+      if (what === "crash") throw new Error(await s.page.locator("#crash").innerText());
+      const c = await s.page.evaluate(() => window.__game.choices());
+      if (c) await s.page.evaluate((a) => window.__game.act(a), nukiFirst(c));
+    }
+  };
+  await Promise.all([play(a), play(b)]);
+  expect(lines(a).length).toBe(lines(b).length);
+  const seats = await Promise.all([a, b].map((s) => s.page.evaluate(() => window.__game.config()!.human_seat)));
+  expect(lines(a).filter((e) => e.type === "dahai" && middleManzu.test(String(e.pai)) && seats.includes(e.actor as number)).length).toBeGreaterThan(0);
+  expect(lines(a).some((e) => e.type === "game_end")).toBe(true);
   expect([...a.errors, ...b.errors]).toEqual([]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
