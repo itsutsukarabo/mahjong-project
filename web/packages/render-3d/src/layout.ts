@@ -81,8 +81,17 @@ function riverTiles(s: SeatView, pos: SeatPos): Tile3D[] {
   return out;
 }
 
-function handTiles(s: SeatView, pos: SeatPos): Tile3D[] {
-  const stand = (id: string, t: string, u: number): Tile3D => ({ id, seat: s.seat, pos, pai: pai(t), stand: true, faceDown: false, sideways: false, u, v: S.v0 + TILE.t / 2, y: 0, du: TILE.w, dv: TILE.t, h: TILE.l });
+/**
+ * 他家の手牌とツモ牌（S4）。見せるか（show）は 2D の固定の画面と同じ決め方（`devMode` か、卓の状態の `hand_open`）。
+ * 見せない手は立てた箱で、卓の状態に本当の牌があっても名前を渡さない（配信の卓の状態は全部の手を持つ）。見せる手は、その場で外へ倒して
+ * 表を上にする（足もとの内側の端は立てた時と同じ。見えない牌 `?` は倒しても名前なし）
+ */
+function handTiles(s: SeatView, pos: SeatPos, devMode: boolean): Tile3D[] {
+  const show = devMode || s.hand_open === true;
+  const stand = (id: string, t: string, u: number): Tile3D =>
+    show
+      ? { id, seat: s.seat, pos, pai: pai(t), stand: false, faceDown: false, sideways: false, u, v: S.v0 + TILE.l / 2, y: 0, du: TILE.w, dv: TILE.l, h: TILE.t }
+      : { id, seat: s.seat, pos, pai: null, stand: true, faceDown: false, sideways: false, u, v: S.v0 + TILE.t / 2, y: 0, du: TILE.w, dv: TILE.t, h: TILE.l };
   const out = s.hand.map((t, i) => stand(placeKey({ kind: "hand", seat: s.seat, index: i }), t, S.u0 + i * (TILE.w + G.tile) + TILE.w / 2));
   if (s.drawn !== null) out.push(stand(placeKey({ kind: "drawn", seat: s.seat }), s.drawn, S.u0 + s.hand.length * (TILE.w + G.tile) - G.tile + G.drawn + TILE.w / 2));
   return out;
@@ -153,9 +162,9 @@ function kitaTiles(s: SeatView, pos: SeatPos, cells: number): Tile3D[] {
 
 /**
  * 卓の上の牌を並べる（viewSeat の席は河だけ。手牌・副露・抜いた牌は DOM の層）。nukiCells は抜いた牌の欄の枚数（既定は今の卓の nukiCellsNow、
- * 2D と同じ）。欄より多く抜いた席（ふつうは起きない）は、その席だけ欄を広げる
+ * 2D と同じ）。欄より多く抜いた席（ふつうは起きない）は、その席だけ欄を広げる。devMode は 2D の FixedOptions.devMode と同じ（他家の手を表で見せる）
  */
-export function layoutTable(view: TableView, viewSeat: number, nukiCells: number = nukiCellsNow()): Layout3D {
+export function layoutTable(view: TableView, viewSeat: number, nukiCells: number = nukiCellsNow(), devMode = false): Layout3D {
   const tiles: Tile3D[] = [];
   const groups: Layout3D["groups"] = {};
   const n = view.seats.length;
@@ -164,7 +173,7 @@ export function layoutTable(view: TableView, viewSeat: number, nukiCells: number
     tiles.push(...riverTiles(s, pos));
     if (s.seat === viewSeat) continue;
     const cells = Math.max(nukiCells, s.kita.length);
-    tiles.push(...handTiles(s, pos), ...meldTiles(s, pos, groups, cells), ...kitaTiles(s, pos, cells));
+    tiles.push(...handTiles(s, pos, devMode), ...meldTiles(s, pos, groups, cells), ...kitaTiles(s, pos, cells));
   }
   return { tiles, groups, nukiCells };
 }

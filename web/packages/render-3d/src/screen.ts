@@ -44,7 +44,7 @@ export function render3D(container: HTMLElement, view: TableView, opts: FixedOpt
   const center = host(container, "fx-host-center3d");
   const self = host(container, "fx-host-self3d");
   const over = host(container, "fx-host-over");
-  const layout = layoutTable(view, opts.viewSeat);
+  const layout = layoutTable(view, opts.viewSeat, undefined, opts.devMode === true);
   // 牌の面の絵（S1）：2D と同じ一枚絵（prepareTiles で決めたもの）。同じ絵なら作り直さない
   gl.scene.setFaces(tileFaceSource());
   gl.draw(layout);

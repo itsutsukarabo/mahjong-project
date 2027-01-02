@@ -184,6 +184,34 @@ describe("the tiles on the 3D table", () => {
     ]);
   });
 
+  it("shows the others' hands like the 2D fixed screen (S4): standing and nameless even when the view has the real tiles, laid face up with hand_open or devMode", () => {
+    const real = ["1m", "9m", "1p", "2p", "3p", "4s", "5s", "6s", "1z", "1z"];
+    const v = (open: boolean) => table([seat(0), seat(1, { hand: real, drawn: "7z", hand_open: open }), seat(2, { hand: real })]);
+    // 配信の卓の状態（全部の手を持つ）でも、見せない手の名前は渡さない
+    const hidden = layoutTable(v(false), 0);
+    checkLayout(hidden, "hidden");
+    const hands = (l: Layout3D, seatNo: number) => l.tiles.filter((t) => t.seat === seatNo && /^(h|d):/.test(t.id));
+    expect(hands(hidden, 1).length).toBe(11);
+    for (const t of [...hands(hidden, 1), ...hands(hidden, 2)]) {
+      expect(t.stand, t.id).toBe(true);
+      expect(t.pai, t.id).toBe(null);
+    }
+    // 局が続く和了の後（hand_open）：その席だけ倒して表
+    const open = layoutTable(v(true), 0);
+    checkLayout(open, "hand_open");
+    expect(hands(open, 1).map((t) => [t.stand, t.pai])).toEqual([...real, "7z"].map((p) => [false, p]));
+    expect(hands(open, 2).every((t) => t.stand && t.pai === null)).toBe(true);
+    // 倒しても、牌の u（手の並び）と内側の端は立てた時と同じ
+    for (const [a, b] of hands(open, 1).map((t, i) => [t, hands(hidden, 1)[i]!] as const)) {
+      expect(a.u).toBe(b.u);
+      expect(a.v - a.dv / 2).toBeCloseTo(b.v - b.dv / 2, 9);
+    }
+    // devMode：全部の席を表に
+    const dev = layoutTable(v(false), 0, undefined, true);
+    checkLayout(dev, "devMode");
+    expect(hands(dev, 2).map((t) => t.pai)).toEqual(real);
+  });
+
   it("answers tile(key) with the top of a tile on the table, the whole of a meld, and asks the screen layer for the own hand", () => {
     const v = table([seat(0, { hand: ["1m"], river: riverOf(2) }), seat(1, { river: riverOf(1), melds: [{ type: "pon", pai: "7z", consumed: ["7z", "7z"], target: 0 }] }), seat(2)]);
     const l = layoutTable(v, 0);
