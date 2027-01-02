@@ -1790,10 +1790,12 @@ test("a friend room of tenhou-sanma with a tile set that adds 2m〜8m (C3, C2 (i
     await expect(count).toHaveValue("0");
     await count.fill("4");
     await count.dispatchEvent("change");
+    // 部屋の返事（合計の枚数は部屋のルールから描く）を待ってから次の行へ。待たずに次の欄に打つと、前の行の返事で窓が描き直され、
+    // 打った欄が新しい 0 の欄に替わって change が何も送らない（CI 53291551095、1/2 20:33 JST の pc-2 で 5m が 0 のまま）
+    await expect(a.page.locator("#tilesGroup .tilesTotal")).toHaveText(`牌山の合計 ${108 + 4 * (n - 1)} 枚`);
     await expect(tileRowOf(a.page, `${n}m`, "plain").locator("input.tileCount")).toHaveValue("4");
     await expect(a.page.locator("#rulesEditNote")).not.toContainText("変えられませんでした");
   }
-  await expect(a.page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 136 枚");
   await a.page.locator("#rulesClose").click();
   await expect(a.page.locator("#rulesEdit")).toBeHidden();
   // 見る人の窓にも同じ行（5m の黒 4 枚）が出る
