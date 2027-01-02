@@ -16,6 +16,7 @@ use std::rc::Rc;
 use mj_core::action::Action;
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
+use mj_core::kyoku::{Rejected, Submit};
 use mj_core::rules::{Rules, TimeRules, presets};
 use mj_core::tile::{Tile, TileKind};
 use mj_features::obs::{Observer, RewardInput};
@@ -390,6 +391,69 @@ pub struct PendingAll {
     pub bots: Vec<(u8, Vec<String>)>,
 }
 
+/// スピードアップモードの今の判断ポイント（[`Session::speed_pending`]）
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct SpeedPending {
+    /// 今の局の番号（申し出に付けて返す：[`Session::submit`]）
+    pub kyoku_idx: u64,
+    /// 開いている打牌の窓（[`mj_core::kyoku::Kyoku::speed_window`]）
+    pub window: Option<u32>,
+    /// `DrawOpen` を待っている打牌の窓（[`mj_core::kyoku::Kyoku::draw_open_window`]）
+    pub draw_open: Option<u32>,
+    /// いったん受け付けたロン・鳴きがあり、次の人の手番を待たせているか
+    pub turn_held: bool,
+    pub decisions: Vec<SpeedPendingDecision>,
+}
+
+/// スピードアップモードの判断ポイント 1 つ
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SpeedPendingDecision {
+    pub seat: u8,
+    pub window: u32,
+    /// 人の席か（`choices` が人の表記か）
+    pub human: bool,
+    pub choices: Vec<String>,
+}
+
+/// スピードアップモードの申し出（[`Session::submit`]。JSON は `{kind: "act", seat, window, action}`・`{kind: "draw_open", window}`・
+/// `{kind: "timeout", seat, window}`）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpeedSubmit {
+    Act {
+        seat: u8,
+        window: u32,
+        action: String,
+    },
+    DrawOpen {
+        window: u32,
+    },
+    Timeout {
+        seat: u8,
+        window: u32,
+    },
+}
+
+/// 断った理由の名前（[`Session::submit`] の返り）
+pub fn rejected_name(r: Rejected) -> &'static str {
+    match r {
+        Rejected::Late => "late",
+        Rejected::NotAChoice => "not_a_choice",
+        Rejected::Held => "held",
+        Rejected::NotSpeed => "not_speed",
+    }
+}
+
+/// 行動の表記を読む（人の席は人の表記、AI の席は AI の表記。選択肢にあるかは見ない）
+fn parse_named(s: &str, human: bool) -> Result<Action, String> {
+    if human {
+        Action::parse_human(s).map_err(|e| e.to_string())
+    } else {
+        s.parse::<Action>()
+            .map_err(|e: mj_core::action::ParseActionError| e.to_string())
+    }
+}
+
 /// 送った後に入れる待ちの種類（長さを決めるのは Worker。GAME_PROTOCOL §5.1）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
@@ -434,6 +498,12 @@ impl Session {
     /// 人の席が複数ある対局（オンライン対戦のサーバー）。`cfg.human_seat` は使わない
     pub fn with_humans(cfg: Config, seats: &[u8]) -> Result<Session, String> {
         let rules = rules_for(cfg.rules, cfg.detail.as_ref(), cfg.length, cfg.time)?;
+        Self::with_rules(rules, cfg, seats)
+    }
+
+    /// [`Session::with_humans`] の、ルールを直に渡す形（`cfg` の rules・length・time・detail は使わない）。WASM には出さない。
+    /// 詳細設定に出していないキー（スピードアップモードの `speed.*`：rules/edit/table.toml の hidden）の卓を、mj-wasm のテストで作るため
+    pub fn with_rules(rules: Rules, cfg: Config, seats: &[u8]) -> Result<Session, String> {
         let reserve = rules.time.reserve.0;
         let n = rules.table.num_players;
         if let Some(x) = seats.iter().find(|x| **x >= n) {
@@ -711,6 +781,142 @@ impl Session {
             self.check_nuki(seat);
         }
         Ok(())
+    }
+
+    /// スピードアップモードの今の判断ポイント（対戦の設計 SPEEDUP_MODE_DESIGN_GAME §10 の 1、フィーバーの設計 §2.1）。
+    /// `decisions` の `window` は mj-core の [`mj_core::kyoku::SpeedDecision::window`] のまま（申し出の番号の突き合わせに使う）。
+    /// 人の席の選択肢は人の表記、AI の席は AI の表記（[`Session::pending_all`] と同じ）。モードを切った卓・終わった対局は `decisions` が空
+    pub fn speed_pending(&self) -> SpeedPending {
+        let kyoku_idx = self.game.kyoku_idx();
+        if self.game.is_over() || !self.game.rules().speed.enabled {
+            return SpeedPending {
+                kyoku_idx,
+                ..SpeedPending::default()
+            };
+        }
+        let k = self.game.current_kyoku();
+        let decisions = k
+            .speed_decisions()
+            .into_iter()
+            .map(|d| {
+                let human = self.is_human(d.seat);
+                let choices = if human {
+                    k.human_choices_for(d.seat, &d.choices)
+                } else {
+                    d.choices
+                };
+                SpeedPendingDecision {
+                    seat: d.seat,
+                    window: d.window,
+                    human,
+                    choices: choices.iter().map(ToString::to_string).collect(),
+                }
+            })
+            .collect();
+        SpeedPending {
+            kyoku_idx,
+            window: k.speed_window(),
+            draw_open: k.draw_open_window(),
+            turn_held: k.turn_held(),
+            decisions,
+        }
+    }
+
+    /// スピードアップモードの申し出を 1 つ受け付ける（局を進める側が、届いた順に 1 つずつ渡す。mj-core の [`Game::submit`]）。
+    /// `kyoku_idx` は申し出を出した時の局の番号（[`SpeedPending::kyoku_idx`]）。行動の表記は、人の席は人の表記、AI の席は AI の表記。
+    /// エンジンが断った時は `Ok(Some(理由))`（`late`・`not_a_choice`・`held`・`not_speed`。局は変わらない）、受け付けたら `Ok(None)`。
+    /// 読めない表記・対局の終わりの後は `Err`。モードを切った卓は、今までどおり [`Session::act`] で進める
+    pub fn submit(
+        &mut self,
+        kyoku_idx: u64,
+        s: &SpeedSubmit,
+    ) -> Result<Option<&'static str>, String> {
+        if self.game.is_over() {
+            return Err("the game is over".into());
+        }
+        let sub = match s {
+            SpeedSubmit::DrawOpen { window } => Submit::DrawOpen { window: *window },
+            SpeedSubmit::Timeout { seat, window } => Submit::Timeout {
+                seat: *seat,
+                window: *window,
+            },
+            SpeedSubmit::Act {
+                seat,
+                window,
+                action,
+            } => {
+                let human = self.is_human(*seat);
+                let open = if kyoku_idx == self.game.kyoku_idx() {
+                    self.game
+                        .current_kyoku()
+                        .speed_decisions()
+                        .into_iter()
+                        .find(|d| d.seat == *seat && d.window == *window)
+                } else {
+                    None
+                };
+                // 開いている判断ポイントなら、その選択肢から表記で引く（牌の設定の卓の抜き kita:<牌> を、今の形の卓の抜きと分けるため：T4e）。
+                // 閉じた判断ポイント（遅れた申し出）は表記を読んで渡し、エンジンが Late などで断る
+                let k = self.game.current_kyoku();
+                let a = match open {
+                    Some(d) => {
+                        let choices = if human {
+                            k.human_choices_for(*seat, &d.choices)
+                        } else {
+                            d.choices
+                        };
+                        match choices.into_iter().find(|a| a.to_string() == *action) {
+                            Some(a) => a,
+                            None => {
+                                parse_named(action, human)?;
+                                return Ok(Some(rejected_name(Rejected::NotAChoice)));
+                            }
+                        }
+                    }
+                    None => parse_named(action, human)?,
+                };
+                Submit::Act {
+                    seat: *seat,
+                    window: *window,
+                    action: a,
+                }
+            }
+        };
+        match self.game.submit(kyoku_idx, sub) {
+            Ok(()) => {
+                *self.logs.get_mut() = LogCache::default();
+                self.steps += 1;
+                let answered = match s {
+                    SpeedSubmit::Act { seat, .. } | SpeedSubmit::Timeout { seat, .. } => {
+                        Some(*seat)
+                    }
+                    SpeedSubmit::DrawOpen { .. } => None,
+                };
+                for h in &mut self.humans {
+                    if answered == Some(h.seat) {
+                        h.steps += 1;
+                    }
+                }
+                Ok(None)
+            }
+            Err(r) => Ok(Some(rejected_name(r))),
+        }
+    }
+
+    /// スピードアップモードの判断ポイント（席 `seat`・窓 `window`）への RuleBot の行動（AI の表記）。考える時間は入れない
+    /// （返事の時刻は局を進める側が決める：Q-速-11、対戦の設計 §2.3）。その判断ポイントが開いていなければ `Err`
+    pub fn rulebot_speed(&self, seat: u8, window: u32) -> Result<String, String> {
+        let k = self.game.current_kyoku();
+        let d = k
+            .speed_decisions()
+            .into_iter()
+            .find(|d| d.seat == seat && d.window == window)
+            .ok_or_else(|| format!("seat {seat} has no speed decision in window {window}"))?;
+        let d = mj_core::kyoku::Decision {
+            seat,
+            choices: d.choices,
+        };
+        Ok(self.bot.choose(k, &d).to_string())
     }
 
     /// 今「全抜き」で抜ける牌（人の表記、抜く順）：ツモった牌が先、残りは手牌から。人の選択肢にある抜きだけを数える

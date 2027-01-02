@@ -772,8 +772,14 @@ impl Kyoku {
         let Some(d) = self.decisions.iter().find(|d| d.seat == seat) else {
             return Vec::new();
         };
+        self.human_choices_for(seat, &d.choices)
+    }
+
+    /// [`Kyoku::human_choices`] の、選択肢を渡す形。スピードアップモードの判断ポイント（[`Kyoku::speed_decisions`]。窓の中の Y の手番は
+    /// [`Kyoku::decisions`] にない）を人の表記にする（mj-wasm の `speed_pending`）
+    pub fn human_choices_for(&self, seat: u8, choices: &[Action]) -> Vec<Action> {
         let mut out: Vec<Action> = Vec::new();
-        for a in &d.choices {
+        for a in choices {
             // 牌の設定の卓の抜き（T4e）：ツモった牌か手牌の牌か
             if let Action::KitaPai(t) = *a {
                 for tsumogiri in [false, true] {

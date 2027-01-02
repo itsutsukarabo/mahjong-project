@@ -76,6 +76,29 @@ pub struct GameSession {
     inner: game::Session,
 }
 
+/// [`GameSession::submit`]・[`TableSession::submit`] の中身（申し出の JSON を読み、返りの JSON を作る）
+fn submit_of(
+    inner: &mut game::Session,
+    kyoku_idx: f64,
+    submit_json: &str,
+) -> Result<String, JsError> {
+    let s: game::SpeedSubmit =
+        serde_json::from_str(submit_json).map_err(|e| JsError::new(&format!("submit: {e}")))?;
+    if !(kyoku_idx >= 0.0 && kyoku_idx.fract() == 0.0 && kyoku_idx < 9.0e15) {
+        return Err(JsError::new(&format!(
+            "submit: kyoku_idx {kyoku_idx} is not an index"
+        )));
+    }
+    let r = inner
+        .submit(kyoku_idx as u64, &s)
+        .map_err(|e| JsError::new(&e))?;
+    Ok(match r {
+        None => serde_json::json!({"ok": true}),
+        Some(why) => serde_json::json!({"rejected": why}),
+    }
+    .to_string())
+}
+
 #[wasm_bindgen]
 impl GameSession {
     /// `start` の設定（JSON：seed・human_seat・salt・game_id・players・engine_git）
@@ -138,6 +161,25 @@ impl GameSession {
         let a: Vec<(u8, String)> =
             serde_json::from_str(actions_json).map_err(|e| JsError::new(&format!("act: {e}")))?;
         self.inner.act(&a).map_err(|e| JsError::new(&e))
+    }
+
+    /// スピードアップモードの今の判断ポイント `{kyoku_idx, window, draw_open, turn_held, decisions: [{seat, window, human, choices}]}` の JSON
+    /// （モードを切った卓は decisions が空。サーバーの中だけで使い、どの画面にも送らない）
+    pub fn speed_pending(&self) -> String {
+        serde_json::to_string(&self.inner.speed_pending()).expect("serialize")
+    }
+
+    /// スピードアップモードの申し出 1 つ（`{kind: "act", seat, window, action}`・`{kind: "draw_open", window}`・`{kind: "timeout", seat, window}`）。
+    /// 返りは `{"ok":true}` か `{"rejected":"late"|"not_a_choice"|"held"|"not_speed"}`。読めない申し出は例外
+    pub fn submit(&mut self, kyoku_idx: f64, submit_json: &str) -> Result<String, JsError> {
+        submit_of(&mut self.inner, kyoku_idx, submit_json)
+    }
+
+    /// スピードアップモードの判断ポイント（席・窓）への RuleBot の行動（AI の表記。考える時間は入れない）
+    pub fn rulebot_speed(&self, seat: u8, window: u32) -> Result<String, JsError> {
+        self.inner
+            .rulebot_speed(seat, window)
+            .map_err(|e| JsError::new(&e))
     }
 
     /// 人の「全抜き」（GAME_PROTOCOL §3 の nuki）：予定を立て、最初に送る行動を返す（抜ける牌が 2 枚以上ないときは例外）
@@ -281,6 +323,25 @@ impl TableSession {
         let a: Vec<(u8, String)> =
             serde_json::from_str(actions_json).map_err(|e| JsError::new(&format!("act: {e}")))?;
         self.inner.act(&a).map_err(|e| JsError::new(&e))
+    }
+
+    /// スピードアップモードの今の判断ポイント `{kyoku_idx, window, draw_open, turn_held, decisions: [{seat, window, human, choices}]}` の JSON
+    /// （モードを切った卓は decisions が空。サーバーの中だけで使い、どの画面にも送らない）
+    pub fn speed_pending(&self) -> String {
+        serde_json::to_string(&self.inner.speed_pending()).expect("serialize")
+    }
+
+    /// スピードアップモードの申し出 1 つ（`{kind: "act", seat, window, action}`・`{kind: "draw_open", window}`・`{kind: "timeout", seat, window}`）。
+    /// 返りは `{"ok":true}` か `{"rejected":"late"|"not_a_choice"|"held"|"not_speed"}`。読めない申し出は例外
+    pub fn submit(&mut self, kyoku_idx: f64, submit_json: &str) -> Result<String, JsError> {
+        submit_of(&mut self.inner, kyoku_idx, submit_json)
+    }
+
+    /// スピードアップモードの判断ポイント（席・窓）への RuleBot の行動（AI の表記。考える時間は入れない）
+    pub fn rulebot_speed(&self, seat: u8, window: u32) -> Result<String, JsError> {
+        self.inner
+            .rulebot_speed(seat, window)
+            .map_err(|e| JsError::new(&e))
     }
 
     /// 全抜き（`tiles_json` がなければ全部、あれば人の表記の並び）。最初に送る行動を返す
