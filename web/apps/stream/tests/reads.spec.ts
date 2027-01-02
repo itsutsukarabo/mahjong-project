@@ -97,6 +97,8 @@ const layoutProblems = (page: Page) =>
     for (const s of document.querySelectorAll<HTMLElement>("#table .strip")) {
       const sr = s.getBoundingClientRect();
       for (const t of s.querySelectorAll<HTMLElement>(".tile")) {
+        // 抜いた牌の欄（帯の外の側の列、nuki-beside）は、わざと帯の外に置く（REPLAY_UI §3.1.1。北抜きのある卓は全部、2027-01-02）
+        if (t.closest(".nuki-beside")) continue;
         const b = t.getBoundingClientRect();
         if (b.width > 0 && (b.top < sr.top - 1 || b.bottom > sr.bottom + 1 || b.left < sr.left - 1 || b.right > sr.right + 1)) out.push(`seat ${s.dataset.seat}: a tile is outside the strip`);
       }

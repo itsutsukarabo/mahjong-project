@@ -1624,7 +1624,9 @@ function controlsArea(): Area | null {
   const top = Math.max(board.top, badgeBottom + gap);
   // 結果の窓・対局の終わりの窓が盤より右に出ていれば、その右から
   const windows = [...document.querySelectorAll("#table .result")].map((e) => e.getBoundingClientRect().right);
-  const x0 = Math.max(board.right, ...windows) + gap;
+  // 帯の外の側に出す抜いた牌の欄（北抜きのある卓は始めから空けておく。REPLAY_UI §3.1.1）も盤の一部として、その右から
+  const nuki = [...document.querySelectorAll("#table .nuki-beside")].map((e) => e.getBoundingClientRect().right);
+  const x0 = Math.max(board.right, ...windows, ...nuki) + gap;
   const x1 = left.right - gap;
   const bottom = self.top - gap;
   if (x1 - x0 < 60 || bottom - top < 60) return null;

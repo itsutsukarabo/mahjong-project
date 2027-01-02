@@ -413,9 +413,11 @@ test("a table that pulls more than the north: the lower learning panel leaves ou
   await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(3);
   expect(await shown()).toEqual(["chart-hora_rate", "chart-deal_in_rate", "chart-riichi_rate", "head", "status", "credits"]);
   expect([await plot(), await panelH()]).toEqual([north.plot, north.h - 60]);
-  // 北だけの卓の牌譜に戻ると、今までの形に戻る
+  // 北だけの卓の牌譜に戻ると、学習の欄は今までの形に戻る。抜いた牌の欄は北だけの卓にもあり（4 マス。自分の欄は今の北の置き場に 2 × 2 で、
+  // 学習の欄を低くしない。Q-配信-12・13 の答え、オーナー 2027-01-02）
   await go(PT);
-  await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(0);
+  await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(3);
+  for (const g of await page.locator("#fxScreen [data-part=nuki]").all()) await expect(g.locator(".nuki-cell")).toHaveCount(4);
   await expect.poll(shown).toContain("ticker");
   expect([await plot(), await panelH()]).toEqual([north.plot, north.h]);
   await expect.poll(happenings, { timeout: 30_000 }).toBe(north.n);
@@ -670,7 +672,8 @@ for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
     for (const id of [FEVER, PT]) {
       await page.evaluate((i) => window.__stream.pick(i), id);
       await expect.poll(() => page.evaluate(() => document.body.dataset.sample), { timeout: 30_000 }).toBe(id);
-      await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(id === FEVER ? 3 : 0);
+      // 抜いた牌の欄は、北だけの卓（4 マス）にもある（Q-配信-12 の答え、2027-01-02）
+      await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(3);
       const badge = page.locator("#fxb-corner #modeBadge");
       await page.keyboard.press(" ");
       if (!(await badge.innerText()).includes("一時停止中")) await page.keyboard.press(" ");

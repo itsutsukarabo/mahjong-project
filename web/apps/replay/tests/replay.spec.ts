@@ -521,8 +521,9 @@ test("fever tiles: added to the atlas only when asked, each drawn from its own p
 // 卓の見せ方（抜きの言葉・牌の絵）は牌譜の 1 行目のルールで決まる（table-model の tableKind）：天鳳三麻の牌譜は今のまま、
 // フィーバー三麻の見本の牌譜（LOG_FORMAT §7、v0.7 の表記）は最後まで例外なく再生でき、どの牌も裏でなく自分の絵で出る
 for (const [name, file, want] of [
-  ["tenhou sanma", null, { shout: "キタ", art: 0, marked: [] as string[], pulled: {} as Record<string, string[]> }],
-  ["fever sanma", "fever_full.jsonl", { shout: "抜き", art: 9, marked: ["7mn", "7mr", "Bm", "Fm", "Pp"], pulled: {"0": ["Bm", "1m", "1m"], "1": ["Bm", "Fm"], "2": ["1m"]} }],
+  // 北だけの卓も、抜いた順に 1 枚ずつの欄（天鳳三麻で抜ける一番多い数 4。Q-配信-12 の答え、2027-01-02）。pulled は最後に見えた欄の中身
+  ["tenhou sanma", null, { shout: "キタ", art: 0, marked: [] as string[], cells: 4, pulled: null as Record<string, string[]> | null }],
+  ["fever sanma", "fever_full.jsonl", { shout: "抜き", art: 9, marked: ["7mn", "7mr", "Bm", "Fm", "Pp"], cells: 8, pulled: {"0": ["Bm", "1m", "1m"], "1": ["Bm", "Fm"], "2": ["1m"]} as Record<string, string[]> | null }],
 ] as const) {
   test(`the rules in the first line decide the words for pulled tiles and the tile art: ${name}`, async ({ page }, info) => {
     const url = file ? "fixtures/fever.mjlog.jsonl" : "fixtures/rl-kita-riichi.mjlog.jsonl";
@@ -550,7 +551,7 @@ for (const [name, file, want] of [
         nuki: [...document.querySelectorAll<HTMLElement>("[data-part=nuki]")].map((g) => [g.closest<HTMLElement>("[data-seat]")!.dataset.seat!, g.children.length, [...g.querySelectorAll<HTMLElement>(".tile")].map((t) => t.dataset.tile!)] as const),
       }));
       for (const [seat, cells, row] of got.nuki) {
-        if (info.project.name === "pc") expect(cells).toBe(8);
+        if (info.project.name === "pc") expect(cells).toBe(want.cells);
         const before = pulled[seat] ?? [];
         expect(row.slice(0, before.length), `seat ${seat}`).toEqual(before);
         pulled[seat] = row;
@@ -560,7 +561,11 @@ for (const [name, file, want] of [
     }
     expect([...back], "no known tile is drawn face down").toEqual([]);
     expect([...shouts]).toEqual([want.shout]);
-    if (info.project.name === "pc") expect(pulled).toEqual(want.pulled);
+    if (info.project.name === "pc" && want.pulled) expect(pulled).toEqual(want.pulled);
+    if (info.project.name === "pc" && !want.pulled) {
+      expect(Object.keys(pulled).length).toBeGreaterThan(0);
+      for (const row of Object.values(pulled)) expect(row.every((t) => t === "N")).toBe(true);
+    }
     expect(art.size).toBe(want.art);
     expect([...tiles]).toEqual(expect.arrayContaining([...want.marked]));
     expect(errors).toEqual([]);

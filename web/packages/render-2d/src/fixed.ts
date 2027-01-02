@@ -6,14 +6,14 @@
 // 今の render()（computeMetrics の配置。配信・牌譜再生画面）とは別の入口で、今の画面は何も変わらない。四麻は対象外（§9.20）
 import type { SeatView, TableView } from "@mj/log-types";
 import { bandSlots, placeKey } from "@mj/table-model";
-import { type NukiSpot, nukiPlace, type Anchors, type Placed, type PlaceRow, type Quad, type Rect, SCREEN, SEAT_POSITIONS, SHARED_ROWS_2D, type SeatPos, placeOverlays, plateId, quadOf, shoutId } from "@mj/table-overlay";
+import { type NukiSpot, nukiPlace, nukiTwoRows, type Anchors, type Placed, type PlaceRow, type Quad, type Rect, SCREEN, SEAT_POSITIONS, SHARED_ROWS_2D, type SeatPos, placeOverlays, plateId, quadOf, shoutId } from "@mj/table-overlay";
 import { el, meldEl } from "./dom";
 import { ROT, relPos, seatPlaces, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { gameEndEl, resultEl } from "./result";
 import { plateNameSize } from "./plate-fit";
 import { applyStates } from "./states";
 import { type RenderOptions, beginPaint, centerEl, doraEl, drawnOf, fitStrip, handGroup, kitaSlot, meldBlock, meldWidth, nukiBeside, place, plateEl, riverEl, sized, sticksEl, stripLength, turnSeat } from "./table";
-import { nukiTable } from "./table-kind";
+import { nukiCellsNow, nukiTable } from "./table-kind";
 import type { TileRenderer } from "./tiles";
 
 /** 牌の大きさ（幅。GAME_UI §9.10 の決定）と、手牌の下の線の太さ */
@@ -185,9 +185,12 @@ function selfHandEl(view: TableView, opts: FixedOptions, tiles: TileRenderer): H
   const melds = el("span", "melds");
   s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, seatPlaces(n, "four"), tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   exposed.append(melds);
-  const k = kitaSlot(s, n, tiles, "fixed-self");
+  // 欄が 4 枚までの卓（天鳳三麻など。nukiTwoRows が偽）は、今の北の置き場の所に 2 枚 × 2 段で上へ積み、手牌を寄せない（Q-配信-13 の答え B、
+  // オーナー 2027-01-02 10:50。手牌・持ち時間・札・GAME_UI §9.10 の表は北だけの卓の前の形のまま）。5 枚以上の卓は置き場の表の fixed-self
+  const compact = !nukiTwoRows(nukiCellsNow());
+  const k = compact ? kitaSlot(s, n, tiles, undefined, 2) : kitaSlot(s, n, tiles, "fixed-self");
   if (k) exposed.append(k);
-  if (nukiTable()) {
+  if (nukiTable() && !compact) {
     const spill = s.melds.reduce((a, m) => a + Math.max(0, meldWidth(m, s.seat, seatPlaces(n, "four"), b.mw) + b.gap - SELF_SLOT), 0);
     const f = selfNukiShift(spill);
     // かたまりは中央にそろえるので、伸びた分は数えず、左へ寄せる量は 2 倍

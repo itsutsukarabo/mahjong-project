@@ -63,7 +63,7 @@ export const css = `
 .nuki-cell { width: var(--tw); height: var(--th); }
 .nuki-empty { box-sizing: border-box; border: 1px dashed rgba(255, 255, 255, 0.22); border-radius: 3px; }
 .nuki-beside { position: absolute; }
-.kita.nuki-row, .kita.nuki-block-up, .kita.nuki-block-down { height: var(--th); padding: 0; }
+.kita.nuki-row, .kita.nuki-stack, .kita.nuki-block-up, .kita.nuki-block-down { height: var(--th); padding: 0; }
 .kita.nuki-block-up, .kita.nuki-block-down { width: calc(var(--nuki-cols) * var(--tw)); }
 .kita > .nuki { position: absolute; left: 0; bottom: 0; }
 .kita.nuki-block-down > .nuki { bottom: auto; top: 0; }

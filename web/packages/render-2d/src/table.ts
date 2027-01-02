@@ -237,13 +237,16 @@ export function nukiBeside(s: SeatView, n: number, tiles: TileRenderer, spot: Nu
  * 場所のある形は、三麻・四麻・北だけの卓とも、その表の欄（オーナー 2026-12-28、Q-配信-12 の答え 2027-01-02）。場所のない形（スマホの縦画面）は、
  * 今の北の置き場から右へ 1 段に並べる（nuki-row と同じ）。n は呼ぶ側との形をそろえるために残す
  */
-export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer, spot?: NukiSpot): HTMLElement | null {
+export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer, spot?: NukiSpot, rows = 1): HTMLElement | null {
   if (!keepsNorth() && s.kita.length === 0) return null;
   if (spot) return nukiSlot(s, tiles, spot);
-  const box = el("span", "kita nuki-row");
+  // rows が 2 の所（スマホの縦画面の自分の段・固定の画面の自分の欄で欄が 4 枚までの卓。上に牌 1 枚分の空きがある）は、下の段をそろえて
+  // 上へ 2 段に積む。置き場の幅は前の北の置き場のまま（.kita の幅。手牌・副露を動かさない。Q-配信-13 の答え B、オーナー 2027-01-02 10:50）
+  const cols = Math.ceil(Math.max(nukiCellsNow(), s.kita.length) / rows);
+  const box = el("span", rows > 1 ? "kita nuki-stack" : "kita nuki-row");
   box.dataset.part = "kita";
-  box.append(nukiGrid(s, tiles, Math.max(nukiCellsNow(), s.kita.length)));
-  box.style.setProperty("--nuki-cols", String(Math.max(nukiCellsNow(), s.kita.length)));
+  box.append(nukiGrid(s, tiles, cols));
+  box.style.setProperty("--nuki-cols", String(cols));
   return box;
 }
 
@@ -628,7 +631,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   meldBox.append(inner);
   // 北の置き場は三麻なら北を抜く前から取っておく（抜いたときに副露が動かない）。案 A は下から積むので北の置き場を先に（一番下）
-  const k = kitaSlot(s, n, tiles, m.layout !== "landscape" ? undefined : mode === "above" ? "today-self-above" : "today-self");
+  const k = kitaSlot(s, n, tiles, m.layout !== "landscape" ? undefined : mode === "above" ? "today-self-above" : "today-self", m.layout !== "landscape" ? 2 : 1);
   if (k) {
     if (mode === "side") meldBox.prepend(k);
     else meldBox.append(k);

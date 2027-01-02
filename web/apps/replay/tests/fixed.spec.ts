@@ -59,7 +59,8 @@ for (const view of [0, 1, 2]) {
           tiles.push([`river-${pos}`, r]);
         }
         if (pos === "self") continue;
-        const st = await rectsOf(page, `#screen .strip[data-seat="${seat}"] .tile`);
+        // 帯の隣・帯の続きの抜いた牌の欄（.nuki-beside・[data-part=nuki]。北抜きのある卓の全部）は、帯の外に置く作り：下の「places for pulled」のテストで見る
+        const st = await rectsOf(page, `#screen .strip[data-seat="${seat}"] .tile:not(.nuki-beside .tile, [data-part=nuki] .tile)`);
         expect(st.length).toBeGreaterThan(0);
         for (const r of st) {
           expect(inside(r, STRIP[pos]!), `${scene} strip ${pos} ${JSON.stringify(r)}`).toBe(true);
@@ -67,7 +68,8 @@ for (const view of [0, 1, 2]) {
         }
       }
       // 自分の手牌：左端 202・ツモ牌・右端・上下
-      const self = await rectsOf(page, "#screen [data-part=self] .tile");
+      // 抜いた牌の欄（北抜きのある卓。上の段は y 836 から）は §9.10 の断りの形：下の「places for pulled」のテストでボタン・持ち時間に当たらないことを見る
+      const self = await rectsOf(page, "#screen [data-part=self] .tile:not([data-part=nuki] .tile)");
       const block = { l: Math.min(...self.map((r) => r.x)), b: Math.max(...self.map((r) => r.y + r.h)), t: Math.min(...self.map((r) => r.y)) };
       expect(block.b).toBeCloseTo(1064, 0);
       expect(block.t).toBeGreaterThanOrEqual(892);
@@ -653,6 +655,41 @@ for (const rows of ["game", "stream"] as const)
           cells.push(got.map((g) => g.cells));
         }
         // 欄は抜く前から同じ場所（抜いても何も動かない）
+        expect(cells[1]).toEqual(cells[0]);
+        expect(cells[2]).toEqual(cells[0]);
+      }
+    });
+
+// 北だけの卓（天鳳三麻。欄は 4 枚）：自分の欄は今の北の置き場に 2 × 2 で上へ積み（Q-配信-13 の答え B、オーナー 2027-01-02 10:50）、他家の欄は
+// フィーバー三麻と同じ所に 4 枚。手牌・持ち時間・札・ボタン・配信の学習の欄に当たらず、抜く前から同じ場所
+for (const rows of ["game", "stream"] as const)
+  for (const view of [0, 1, 2])
+    test(`four places for pulled norths, fixed layout (${rows} boxes, view ${view}): in order, over nothing, not moving`, async ({ page }, info) => {
+      test.skip(info.project.name !== "pc", "スマホの大きさでは同じ 1920×1080 を縮めるだけ");
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      for (const scene of ["start", "melds", "kakan", "ankan", "daiminkan"]) {
+        const cells: string[][][] = [];
+        await page.goto(`/fixed.html?view=${view}&scene=${scene}&rows=${rows}`);
+        await page.waitForSelector("body[data-ready='1']");
+        for (const n of [0, 1, 4]) {
+          await page.evaluate((kita) => {
+            const v = structuredClone(window.__fixed.view());
+            for (const s of v.seats) s.kita = kita;
+            window.__fixed.set(v);
+          }, Array(n).fill("N"));
+          const got = await page.evaluate(nukiCheck, "#screen");
+          const at = `view ${view} ${scene} ${n}`;
+          expect(got, at).toHaveLength(3);
+          for (const g of got) {
+            expect(g.tiles, at).toEqual(Array(n).fill("N"));
+            expect(g.cells, at).toHaveLength(4);
+            // 2 × 2 は今の北の置き場の幅なので、画面の外に出るのは自分の大明槓 4 つのときだけ（21px）
+            const over = g.self ? ({ daiminkan: 21 }[scene] ?? 0) : 0;
+            expect(Math.abs(g.out - over), `${at}: out ${g.out}`).toBeLessThanOrEqual(1);
+            expect(g.hits, `${at} ${g.self ? "self" : "other"}`).toEqual([]);
+          }
+          cells.push(got.map((g) => g.cells));
+        }
         expect(cells[1]).toEqual(cells[0]);
         expect(cells[2]).toEqual(cells[0]);
       }

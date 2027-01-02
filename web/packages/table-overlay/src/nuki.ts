@@ -59,8 +59,14 @@ export const nukiTwoRows = (cells: number = NUKI_CELLS): boolean => cells > PLAC
 
 /**
  * 抜いた牌の欄を出す卓（北抜きのある卓。Q-配信-12 の答え、オーナー 2027-01-02 07:50）の、置き場所の表（SHARED_ROWS_2D・GAME_ROWS_2D・
- * STREAM_ROWS_2D に掛ける）。cells はその卓の欄の枚数（table-model の nukiCells）。自分の欄が 1 段の卓（cells が 4 まで）は、上の段が
- * ないので配信の学習の欄を低くしない。北抜きのない卓では掛けない
+ * STREAM_ROWS_2D に掛ける）。cells はその卓の欄の枚数（table-model の nukiCells）。欄が 4 枚までの卓は、固定の画面の自分の欄を今の北の
+ * 置き場に 2 × 2 で積み（render-2d の fixed.ts、Q-配信-13 の答え B、オーナー 2027-01-02 10:50）、ONE_ROW_MOVED の 2 つだけを動かす。北抜きのない卓では掛けない
  */
 export const nukiRows = (rows: readonly PlaceRow[], cells: number = NUKI_CELLS): PlaceRow[] =>
-  rows.map((r) => (r.id === "learn" && !nukiTwoRows(cells) ? r : (MOVED[r.id]?.(r) ?? r)));
+  rows.map((r) => ((nukiTwoRows(cells) || ONE_ROW_MOVED.has(r.id)) && MOVED[r.id] ? MOVED[r.id]!(r) : r));
+
+/**
+ * 欄が 4 枚までの卓でも動かす行（Q-配信-14 の答え ア、オーナー 2027-01-02 11:10）：上の席の欄（帯の続きに 4 マス）が左の席の札に、自分の欄
+ * （今の北の置き場に 2 × 2）の上の段が配信の学習の欄に当たるので、この 2 つだけフィーバー三麻と同じに動かす。持ち時間・隅の表示・状況の行は動かさない
+ */
+const ONE_ROW_MOVED: ReadonlySet<string> = new Set(["plate-left", "learn"]);

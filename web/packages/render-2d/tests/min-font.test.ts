@@ -19,7 +19,7 @@ describe("font-floor hook (--mj-min-font)", () => {
   });
   it("wraps every text the request lists, keeping its value as the first argument", () => {
     const want: Record<string, string> = {
-      ".kita-count": "11px",
+      // .kita-count（北の枚数）は 2027-01-02 に抜いた牌の欄へ替えて、なくなった（REPLAY_UI §3.1.1）
       ".plate": "12px",
       ".plate-oya::after": "10px",
       ".plate-rank": "10px",

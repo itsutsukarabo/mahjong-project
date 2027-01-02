@@ -437,7 +437,8 @@ test("the tenhou game is untouched: no fever layer", async ({ page }) => {
   await page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: hang(30_000) });
   await expect(page.locator(".fv-layer, .fv-band, #fever-summary")).toHaveCount(0);
   await expect(page.locator("#autoNuki")).toHaveText("自動北抜き");
-  await expect(page.locator("#table [data-part=nuki]")).toHaveCount(0);
+  // 北抜きのある卓は、天鳳三麻でも抜いた牌の欄がある（4 マス。Q-配信-12 の答え、オーナー 2027-01-02）
+  await expect(page.locator("#table [data-part=nuki]")).toHaveCount(3);
   expect(await page.evaluate(() => window.__game.feverReaches())).toBeNull();
 });
 
