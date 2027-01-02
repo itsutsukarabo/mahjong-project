@@ -1535,10 +1535,37 @@ test("a set_rules over 64 KB is not sent: the host's window says why, the room k
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+/**
+ * 新しいアリス（3 つとも tulip）・祝儀ありの天鳳三麻の半荘で、どの座り方（人 2 人の 3 通り）でも、下の打ち方（人は和了できれば和了、ほかはツモ切り・見送り。
+ * AI の席は RuleBot）でヒットのある和了が出る種。種を決めないと、ヒットのない半荘になることがある（2027-01-02、手元の 2 回目で 0 ヒット）
+ */
+function aliceSeed(edits: Record<string, unknown>): string {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  const hits = (seed: string, people: number[]) => {
+    const s = new TableSession(JSON.stringify({ rules: { base: "tenhou-sanma", edits }, seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length: "hanchan", time: null }), new Uint8Array(people));
+    while (!s.is_over()) {
+      const humans = JSON.parse(s.humans()) as [number, string[]][];
+      const bots = (JSON.parse(s.opponents()) as [number, string[]][]).map(([x]): [number, string] => [x, s.rulebot(x)]);
+      s.act(JSON.stringify([...humans.map(([x, c]): [number, string] => [x, c.find((a) => /^(tsumo|ron|hora)/.test(a)) ?? c.find((a) => a.startsWith("dahai:") && a.endsWith(":tsumogiri")) ?? c.find((a) => a === "pass") ?? c[0]!]), ...bots]));
+    }
+    const n = s
+      .finished_log()
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l) as { type: string; alice_hits?: number })
+      .filter((l) => l.type === "hora")
+      .reduce((a, l) => a + (l.alice_hits ?? 0), 0);
+    s.free();
+    return n;
+  };
+  for (let n = 1; n < 200; n++) if ([[1, 2], [0, 2], [0, 1]].every((p) => hits(`0x${n.toString(16)}`, p) > 0)) return `0x${n.toString(16)}`;
+  throw new Error("no such game");
+}
+
 test("the new alice in a friend room: the host picks it in the room's detailed settings, both see it, and a win with hits shows アリス in the chips (Q-対戦-16 の答えの 3)", async ({ browser }) => {
   test.setTimeout(hang(900_000));
-  // 結果の窓を出すサーバー（OK を画面が自分で押すまで 1 秒。待ちなしのサーバーは窓を出さない）
-  const at = await serve({ MJ_GS_TEST_WIN: "1000" });
+  // 結果の窓を出すサーバー（OK を画面が自分で押すまで 1 秒。待ちなしのサーバーは窓を出さない）。山はヒットのある和了が出る種
+  const at = await serve({ MJ_GS_TEST_WIN: "1000", MJ_GS_TEST_SEED: aliceSeed({ "table.length": "hanchan", "alice.on_riichi": "tulip", "alice.on_closed": "tulip", "alice.on_open": "tulip", "chips.enabled": true }) });
   const a = await host(browser, "主", { at, length: "hanchan" });
   const b = await guest(browser, a.url, "友");
   await a.page.locator("#lobbyDetail").click();
