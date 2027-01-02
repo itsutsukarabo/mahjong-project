@@ -137,6 +137,26 @@ test("a tiles.set log with kita: the pulled norths are never drawn as a back, an
   expect(errors).toEqual([]);
 });
 
+// 色の牌を抜いた卓の置き場は、抜いた順に 1 枚ずつ（Q-配信-11 の b、オーナー 2027-01-02 07:40）。見本の 9 局目（kyoku_idx 8）で、
+// 席 2 が銀の北 → 黒の北 → 黒の北の順に抜く（event_idx 6・8・10 の kita）。前の形（最後の 1 枚と「×枚数」）では銀の北が見えなかった
+test("a tiles.set log with kita: after a silver north and then black norths are pulled, every pulled north is shown in order (pc)", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "pc の窓だけ");
+  const rows = KITA.split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; kyoku_idx?: number; event_idx?: number; actor?: number; pai?: string });
+  const pulls = rows.filter((e) => e.type === "kita" && e.kyoku_idx === 8 && e.actor === 2);
+  expect(pulls.map((e) => e.pai)).toEqual(["Nv", "N", "N"]);
+  const errors = await open(page, "&kyoku=0&event=0", KITA);
+  const shown = await page.evaluate(async (at) => {
+    const out: string[][] = [];
+    for (const e of at) {
+      await window.__replay.goto(8, e);
+      out.push([...document.querySelectorAll<HTMLElement>('#table .strip[data-seat="2"] [data-part="kita"] .tile, #table .strip[data-seat="2"] [data-part="nuki"] .tile')].map((t) => t.dataset.tile ?? "?"));
+    }
+    return out;
+  }, pulls.map((e) => e.event_idx!));
+  expect(shown).toEqual([["Nv"], ["Nv", "N"], ["Nv", "N", "N"]]);
+  expect(errors).toEqual([]);
+});
+
 // 全部の局の全部の行で、卓に描いた牌の絵のファイル（data-face）が、牌譜の表記から index.json で引いたものと同じ（REPLAY_TILES_UI §6.2）
 for (const [name, body] of [["tile-set", SAMPLE], ["tile-set with kita", KITA]] as const)
   test(`a ${name} log: through every event, every tile on the table is drawn from the picture file its notation names (pc)`, async ({ page }, info) => {

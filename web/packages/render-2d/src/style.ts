@@ -58,7 +58,6 @@ export const css = `
 .meld { display: inline-flex; align-items: flex-end; }
 .kakan-stack { display: inline-flex; flex-direction: column; }
 .kita { display: inline-flex; align-items: flex-end; position: relative; padding-right: 2px; width: calc(var(--tw) + 29px); flex: none; box-sizing: border-box; }
-.kita-empty { height: var(--th); visibility: hidden; }
 /* 北以外も抜く卓の、抜いた牌の欄（table.ts の nukiGrid。置く所は table-overlay の nuki.ts） */
 .nuki { display: grid; grid-template-columns: repeat(var(--nuki-cols), var(--tw)); }
 .nuki-cell { width: var(--tw); height: var(--th); }
@@ -69,10 +68,6 @@ export const css = `
 .kita > .nuki { position: absolute; left: 0; bottom: 0; }
 .kita.nuki-block-down > .nuki { bottom: auto; top: 0; }
 .self-melds-side > .kita.nuki-block-down { height: calc(2 * var(--th)); }
-.kita-count {
-  align-self: flex-start; margin-left: 3px; font-size: ${minFont("11px")}; font-weight: 700; line-height: 1.3;
-  background: rgba(0, 0, 0, 0.55); color: #fff; padding: 0 4px; border-radius: 3px;
-}
 
 /* 中央の情報パネル */
 .center {

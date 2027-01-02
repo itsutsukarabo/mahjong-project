@@ -7,8 +7,8 @@ import { ALL_TILES, ART_H, ART_W, TILE_STYLE, type TileStyle, tileArt } from "./
 import { atlasTiles, colorUrl, tileFace } from "./tile-faces";
 import { FEVER_URLS } from "./tiles-fever";
 import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
-import { type LogRules, tableKind, tileSetOf } from "@mj/table-model";
-import { setScoring, setTableKind, tableKindNow } from "./table-kind";
+import { type LogRules, nukiCells, tableKind, tileSetOf } from "@mj/table-model";
+import { setNukiCells, setScoring, setTableKind, tableKindNow } from "./table-kind";
 import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
 
 /** 牌の絵の一式。fluffy：FluffyStuff の riichi-mahjong-tiles（CC0。裏だけは自前の絵）、own：自前の SVG（tile-art.ts） */
@@ -202,6 +202,7 @@ let prepared: { kind: string | null; levels: number[] | undefined; fever: boolea
 export async function useTableRules(rules: LogRules | null | undefined): Promise<void> {
   const kind = tableKind(rules);
   setTableKind(kind);
+  setNukiCells(nukiCells(rules));
   setScoring(rules);
   // 牌の設定の卓（tiles.set）の色の牌（5pg・Nv など）も、一枚絵になければ足して作り直す（R-5。足した牌は残す）
   const more = colorTilesOf(rules).filter((t) => !prepared?.colorTiles.includes(t));

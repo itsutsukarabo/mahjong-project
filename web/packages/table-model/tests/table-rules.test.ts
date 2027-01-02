@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { type LogRules, chipsEnabled, logRules, tableKind, tileSetOf } from "../src/table-rules";
+import { type LogRules, chipsEnabled, logRules, nukiCells, tableKind, tileSetOf } from "../src/table-rules";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 // 見本の牌譜を全部（25 本）読むテストの上限。止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）
@@ -173,5 +173,44 @@ describe("tileSetOf", () => {
     const logs = readdirSync(join(root, ...FIXTURES)).filter((f) => f.endsWith(".mjlog.jsonl"));
     expect(logs.length).toBeGreaterThan(5);
     for (const f of logs) expect(tileSetOf(log(...FIXTURES, f)), f).toEqual({ colors: false, rows: [] });
+  });
+});
+
+// 抜いた牌の欄の枚数（Q-配信-12 の答え、オーナー 2027-01-02 07:50：決め打ちにせず、その卓で抜ける牌の一番多い数）
+describe("nukiCells", () => {
+  it("tenhou sanma 4, fever sanma 8 (1m 4, Fm 2, Bm 2), tenhou yonma 0", () => {
+    expect(nukiCells(base)).toBe(4);
+    for (const f of ["fever_full", "fever_seat1", "fever_public"]) expect(nukiCells(log("docs", "spec", "samples", `${f}.jsonl`)), f).toBe(8);
+    expect(nukiCells(withKeys({ kita: { mode: "none" } }))).toBe(0);
+    expect(nukiCells(log(...FIXTURES, "yonma.mjlog.jsonl"))).toBe(0);
+  });
+
+  it("an old log without the keys reads as tenhou sanma (north only, 4)", () => {
+    expect(nukiCells(null)).toBe(4);
+    expect(nukiCells({})).toBe(4);
+  });
+
+  it("the count of each kind follows tiles.manzu and tiles.copies (wall.rs copies_of / kind_in_use)", () => {
+    expect(nukiCells(withKeys({ kita: { tiles: ["N", "1m"] } }))).toBe(8);
+    // 三麻の萬子は 1・9 萬だけ（2 萬は山にない）
+    expect(nukiCells(withKeys({ kita: { tiles: ["N", "2m"] }, tiles: { manzu: "terminals_only" } }))).toBe(4);
+    expect(nukiCells(withKeys({ kita: { tiles: ["N", "2m"] }, tiles: { manzu: "all" } }))).toBe(8);
+    expect(nukiCells(withKeys({ kita: { tiles: ["N"] }, tiles: { copies: { N: 6 } } }))).toBe(6);
+    // 同じ種類を 2 度書いても 1 度に数える
+    expect(nukiCells(withKeys({ kita: { tiles: ["N", "N"] } }))).toBe(4);
+  });
+
+  it("a tiles.set table counts the rows with effect 4 or 5 (the sample with kita: 3 black norths and 1 silver)", () => {
+    const kita = log("web", "apps", "replay", "tests", "tile-set", "tenhou-yonma-kita-set.mjlog.jsonl")!;
+    expect(nukiCells(kita)).toBe(4);
+    // 北抜きのない tiles.set の見本は 0
+    expect(nukiCells(log("web", "apps", "replay", "tests", "tile-set", "tenhou-yonma-set.mjlog.jsonl"))).toBe(0);
+    const set = [
+      { tile: "N", color: "plain", count: 1, effects: [[4, 1]] },
+      { tile: "N", color: "silver", count: 2, effects: [[2, 1], [4, 1]] },
+      { tile: "N", color: "gold", count: 1, effects: [[2, 2], [5, 1]] },
+      { tile: "1m", color: "plain", count: 4, effects: [] },
+    ];
+    expect(nukiCells({ tiles: { set }, kita: { mode: "nukidora" } })).toBe(4);
   });
 });

@@ -4,7 +4,7 @@
 // ?nuki=N 北以外も抜く卓（フィーバー三麻）で、抜いた牌を N 枚（0〜8）にする ?rows=stream で、対戦だけの行の代わりに配信だけの行を出す
 // ?font=bundled 同梱の字体（@mj/fonts）を読み込んでから描く
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, tableKindNow, tileEffectsEl, tilesNow, useTableRules } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, nukiCellsNow, nukiTable, tileEffectsEl, tilesNow, useTableRules } from "@mj/render-2d";
 import { type CueOptions, cuesBetween, tileSetOf } from "@mj/table-model";
 import { useBundledFont } from "@mj/fonts";
 import { GAME_ROWS_2D, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, nukiRows, screenFit } from "@mj/table-overlay";
@@ -66,7 +66,7 @@ if (params.has("nuki")) {
 }
 const meta: ReplayMeta = { game_id: "fixed", visibility: "full", num_players: N, players: view.seats.map((s) => s.name), kyokus: [], game_end: null };
 const today = [...SHARED_ROWS_2D, ...(params.get("rows") === "stream" ? STREAM_ROWS_2D : [...GAME_ROWS_2D, ...actionRows2D(6)])];
-const rows = tableKindNow().nukiMany ? nukiRows(today) : today;
+const rows = nukiTable() ? nukiRows(today, nukiCellsNow()) : today;
 
 const style = document.createElement("style");
 style.textContent = css;

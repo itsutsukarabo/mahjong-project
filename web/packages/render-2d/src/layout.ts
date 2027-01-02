@@ -2,7 +2,7 @@
 // すべて整数の CSS px にする（高 DPI でにじませないため。拡大縮小の transform は使わない）。
 
 import { nukiPlace } from "@mj/table-overlay";
-import { tableKindNow } from "./table-kind";
+import { nukiTable } from "./table-kind";
 
 export type LayoutKind = "landscape" | "portrait";
 
@@ -143,7 +143,7 @@ function landscape(width: number, height: number, n: number, opts: LayoutOptions
     const sideMw = Math.max(12, Math.min(mw, Math.floor((margin - 3) / (3 + 1.36))));
     // 北以外も抜く卓：他家（左右の席）の抜いた牌の欄を帯の外の側に出すので、盤の左右に牌の高さと間の分の余白を残す。
     // 三麻・四麻とも（オーナー 2026-12-28）。四麻の上の席は帯の続きに出す（today-opponent-top）ので、高さは変えない
-    const beside = tableKindNow().nukiMany ? tileH(slotMeldW(3 * (ow + 1), opts.meldFit ?? "pon")) + (nukiPlace("today-opponent").gap ?? 0) : 0;
+    const beside = nukiTable() ? tileH(slotMeldW(3 * (ow + 1), opts.meldFit ?? "pon")) + (nukiPlace("today-opponent").gap ?? 0) : 0;
     if (boardW + 2 * beside <= width && boardH + selfH <= height) {
       const cy = top + topArm + Math.round(b.center / 2);
       const stripLen = n === 4 ? b.cross : armsH;

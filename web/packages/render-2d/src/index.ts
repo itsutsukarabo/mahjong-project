@@ -13,7 +13,7 @@ export { FEVER_TILES, type TileFace, type TileMark, atlasTiles, tileFace } from 
 export { type TileEffectLine, tileEffectLines, tileEffectsEl } from "./tile-effects";
 export { tileArt, ALL_TILES, TILE_STYLE, type TileStyle } from "./tile-art";
 export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct, shoutLabel } from "./labels";
-export { tableKindNow } from "./table-kind";
+export { nukiCellsNow, nukiTable, tableKindNow } from "./table-kind";
 export { MIN_FONT_VAR, css } from "./style";
 export { type GameEndParts, type ResultButton, type ResultMore, feverDouble, holdWinSwap, resultKey } from "./result";
 export { ResultShow, showStage } from "./result-stage";

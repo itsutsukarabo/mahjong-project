@@ -298,13 +298,16 @@ test("tsumo result shows per-player payments with honba and kyotaku apart", asyn
   await expect(pay.locator(".pay-honba")).toHaveText("本場 +2,000");
 });
 
-test("kita is shown as one tile with its count", async ({ page }) => {
+// 抜いた北は、抜いた順に 1 枚ずつ、天鳳三麻で抜ける一番多い数（4）の欄に（REPLAY_UI §3.1.1、Q-配信-12 の答え 2027-01-02。前は 1 枚と「×枚数」）
+test("kita is shown as every pulled north in a box of 4 cells", async ({ page }) => {
   await open(page, "log=fixtures/rulebot.mjlog.jsonl&kyoku=0&event=60&anim=0&seat=1");
-  const kita = page.locator(".self [data-part=kita]");
-  await expect(kita.locator(".tile")).toHaveCount(1);
-  const n = Number(await kita.getAttribute("data-count"));
+  const grid = page.locator(".self [data-part=nuki]");
+  const n = Number(await grid.getAttribute("data-count"));
   expect(n).toBeGreaterThan(1);
-  await expect(kita.locator(".kita-count")).toHaveText(`×${n}`);
+  await expect(grid.locator(".nuki-cell")).toHaveCount(4);
+  await expect(grid.locator(".tile")).toHaveCount(n);
+  expect(await grid.locator(".tile").evaluateAll((ts) => ts.map((t) => (t as HTMLElement).dataset.tile))).toEqual(Array(n).fill("N"));
+  await expect(page.locator(".kita-count")).toHaveCount(0);
 });
 
 const SNAPSHOTS: [string, string][] = [

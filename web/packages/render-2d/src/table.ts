@@ -2,8 +2,8 @@
 // 和了判定・点数計算・合法手の判定はしない（原則1）。配置は docs/spec/REPLAY_UI.md §3。
 import type { Chips, ReplayMeta, SeatView, TableView } from "@mj/log-types";
 import { type AnnotationLayout, type ChoiceView, type ResultStage, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
-import { NUKI_CELLS, type NukiSpot, nukiPlace } from "@mj/table-overlay";
-import { tableKindNow } from "./table-kind";
+import { type NukiSpot, nukiPlace } from "@mj/table-overlay";
+import { nukiCellsNow, nukiTable } from "./table-kind";
 import { WIND_JA, actionLabel, pct } from "./labels";
 import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, type Seating, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { el, meldEl } from "./dom";
@@ -127,10 +127,10 @@ export function sized(e: HTMLElement, w: number): HTMLElement {
  * 変わるのは副露・北抜きが増えたときだけ）
  */
 /**
- * 北の置き場を前もって取っておく卓か：北抜きのある卓（table-model の tableKind の nukiDora、kita.mode が "none" でない）。
+ * 抜いた牌の置き場を前もって取っておく卓か：北抜きのある卓（table-model の nukiCells が 0 でない、kita.mode が "none" でない）。
  * 三麻か四麻かでは決めない（オーナー 2026-12-28。四麻の北抜きでも、北を抜いて副露が動かないように）。天鳳三麻は取り、天鳳四麻は取らない（前と同じ）
  */
-export const keepsNorth = (): boolean => tableKindNow().nukiDora;
+export const keepsNorth = (): boolean => nukiTable();
 
 export function stripLength(s: SeatView, n: number, w: number, block: HandBlock = "ends", fit: MeldFit = "kan"): number {
   if (block === "center") {
@@ -186,20 +186,10 @@ export function fitStrip(s: SeatView, n: number, w: number, len: number, block: 
   return x;
 }
 
-/** 抜いた北：1枚だけ置き、枚数を添える（重ねると字の欠けた牌に見えるため）。アニメーションの行き先は最後の1枚のキー */
-function kitaEl(s: SeatView, tiles: TileRenderer): HTMLElement | null {
-  if (s.kita.length === 0) return null;
-  const box = el("span", "kita");
-  box.dataset.part = "kita";
-  box.dataset.count = String(s.kita.length);
-  const last = s.kita.length - 1;
-  box.append(tiles.render(s.kita[last]!, { key: placeKey({ kind: "kita", seat: s.seat, index: last }) }));
-  box.append(el("span", "kita-count", `×${s.kita.length}`));
-  return box;
-}
-
 /**
- * 北以外も抜く卓の、抜いた牌の欄（REPLAY_UI §3.1.1）：抜いた順に 1 枚ずつ、どれも同じ大きさで。8 枚分を先に取っておく。
+ * 抜いた牌の欄（REPLAY_UI §3.1.1）：抜いた順に 1 枚ずつ、どれも同じ大きさで。その卓で抜ける牌の一番多い数（nukiCellsNow、
+ * 天鳳三麻 4・フィーバー三麻 8）を先に取っておく。北抜きのある卓は全部この形（Q-配信-12 の答え、オーナー 2027-01-02 07:50。
+ * 前の北だけの卓の「最後の 1 枚と ×枚数」は、色の牌を抜いた後に黒の北を抜くと色の牌が見えなくなった）。
  * 並べ方・置く所は table-overlay の nukiPlace の表だけで決まる
  */
 export function nukiGrid(s: SeatView, tiles: TileRenderer, cols: number): HTMLElement {
@@ -207,7 +197,7 @@ export function nukiGrid(s: SeatView, tiles: TileRenderer, cols: number): HTMLEl
   grid.dataset.part = "nuki";
   grid.dataset.count = String(s.kita.length);
   grid.style.setProperty("--nuki-cols", String(cols));
-  for (let i = 0; i < Math.max(NUKI_CELLS, s.kita.length); i++) {
+  for (let i = 0; i < Math.max(nukiCellsNow(), s.kita.length); i++) {
     const t = s.kita[i];
     const cell = el("span", t === undefined ? "nuki-cell nuki-empty" : "nuki-cell");
     if (t !== undefined) cell.append(tiles.render(t, { key: placeKey({ kind: "kita", seat: s.seat, index: i }) }));
@@ -233,7 +223,7 @@ function nukiSlot(s: SeatView, tiles: TileRenderer, spot: NukiSpot): HTMLElement
  */
 export function nukiBeside(s: SeatView, n: number, tiles: TileRenderer, spot: NukiSpot, w: number, rest: number): HTMLElement | null {
   const p = nukiPlace(spot);
-  if (!tableKindNow().nukiMany || !p.at.startsWith("beside")) return null;
+  if (!nukiTable() || !p.at.startsWith("beside")) return null;
   const grid = sized(nukiGrid(s, tiles, p.cols), w);
   grid.classList.add("nuki-beside");
   grid.style.right = `${p.end ?? rest}px`;
@@ -242,17 +232,19 @@ export function nukiBeside(s: SeatView, n: number, tiles: TileRenderer, spot: Nu
 }
 
 /**
- * 抜いた北の置き場：北があれば kitaEl、北抜きのある卓（keepsNorth）で北がまだなければ同じ幅の空きを取っておく（2026-12-10 オーナー：
- * 北を抜いても、今ある副露・晒した牌が動かないように）。北抜きのない卓（天鳳四麻）は置かない。北以外も抜く卓（nukiMany）は、
- * 三麻・四麻とも置き場の表（table-overlay の nukiPlace）の欄（オーナー 2026-12-28）。n は呼ぶ側との形をそろえるために残す
+ * 抜いた牌の置き場：北抜きのある卓（keepsNorth）は、抜く前から欄を取っておく（2026-12-10 オーナー：北を抜いても、今ある副露・晒した牌が
+ * 動かないように）。北抜きのない卓（天鳳四麻）は置かない（牌譜に抜いた牌があれば、その枚数の欄）。置き場の表（table-overlay の nukiPlace）に
+ * 場所のある形は、三麻・四麻・北だけの卓とも、その表の欄（オーナー 2026-12-28、Q-配信-12 の答え 2027-01-02）。場所のない形（スマホの縦画面）は、
+ * 今の北の置き場から右へ 1 段に並べる（nuki-row と同じ）。n は呼ぶ側との形をそろえるために残す
  */
 export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer, spot?: NukiSpot): HTMLElement | null {
-  if (spot && tableKindNow().nukiMany) return nukiSlot(s, tiles, spot);
-  const k = kitaEl(s, tiles);
-  if (k || !keepsNorth()) return k;
-  const empty = el("span", "kita kita-empty");
-  empty.setAttribute("aria-hidden", "true");
-  return empty;
+  if (!keepsNorth() && s.kita.length === 0) return null;
+  if (spot) return nukiSlot(s, tiles, spot);
+  const box = el("span", "kita nuki-row");
+  box.dataset.part = "kita";
+  box.append(nukiGrid(s, tiles, Math.max(nukiCellsNow(), s.kita.length)));
+  box.style.setProperty("--nuki-cols", String(Math.max(nukiCellsNow(), s.kita.length)));
+  return box;
 }
 
 /**

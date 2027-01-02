@@ -40,6 +40,35 @@ export function tableKind(rules: LogRules | null | undefined): TableKind {
   };
 }
 
+/** 抜きの効果の番号（mj-core の effect.rs の 4・5。名前は生成した表 EFFECTS にある） */
+const NUKI_EFFECTS = [4, 5];
+
+/**
+ * その卓で抜ける牌の一番多い数（抜いた牌の欄を始めから空けておく数。Q-配信-12 の答え、オーナー 2027-01-02 07:50）。北抜きのない卓
+ * （kita.mode が "none"）は 0。牌の設定の卓（tiles.set）は、効果 4・5 の付いた行の枚数の合計。今の形の卓は、抜ける牌（kita.tiles、
+ * ないキーは北だけ）の種類ごとの枚数の合計：枚数は tiles.copies の上書き、なければ萬子の欄（mj-core の wall.rs の copies_of と同じ：
+ * kind_in_use と同じ：三麻〔terminals_only〕は 1・9 萬だけ、フィ萬・バ萬の卓は 1・7 萬 4 枚とフィ萬・バ萬 2 枚、ほかは 4 枚）。天鳳三麻 4・フィーバー三麻 8
+ */
+export function nukiCells(rules: LogRules | null | undefined): number {
+  const { tiles = {}, kita = {} } = rules ?? {};
+  if (kita.mode === "none") return 0;
+  const set = tileSetOf(rules);
+  if (set.colors) return set.rows.filter((r) => r.effects.some(([id]) => NUKI_EFFECTS.includes(id))).reduce((a, r) => a + r.count, 0);
+  const names = Array.isArray(kita.tiles) ? kita.tiles.filter((t): t is string => typeof t === "string") : ["N"];
+  // 表記 → 種類（フィ萬は 3 萬、バ萬は 5 萬の場所。赤などの印は種類に数えない）
+  const kindOf = (t: string): string => (t === FEVER_NOTATION.fi ? "3m" : t === FEVER_NOTATION.ba ? "5m" : t.slice(0, /^[1-9][mps]/.test(t) ? 2 : 1));
+  const copies = (typeof tiles.copies === "object" && tiles.copies !== null ? tiles.copies : {}) as Record<string, unknown>;
+  const count = (k: string): number => {
+    for (const [name, c] of Object.entries(copies)) if (kindOf(name) === k && typeof c === "number") return c;
+    const man = Number(/^([1-9])m$/.exec(k)?.[1] ?? 0);
+    // wall.rs の kind_in_use・copies_of：三麻は 1・9 萬だけ、フィ萬・バ萬の卓は 1・フィ（3）・バ（5）・7 萬だけ
+    if (man && tiles.manzu === "terminals_only") return man === 1 || man === 9 ? 4 : 0;
+    if (man && tiles.manzu === "ones_sevens_fi_ba") return man === 3 || man === 5 ? 2 : man === 1 || man === 7 ? 4 : 0;
+    return 4;
+  };
+  return [...new Set(names.map(kindOf))].reduce((a, k) => a + count(k), 0);
+}
+
 /** 牌譜（JSONL）の 1 行目（game_start）のルール。1 行目が game_start でなければ null（牌譜の検査はエンジンがする） */
 export function logRules(text: string): LogRules | null {
   const end = text.indexOf("\n");

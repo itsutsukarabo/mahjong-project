@@ -545,7 +545,7 @@ test("the bundled font: loaded from the app's own files only when asked, with no
 test("the font-floor hook --mj-min-font: unset keeps every size; set raises the listed text to it, and the plates and windows keep their size", async ({ page }) => {
   const errors = await open(page, "view=0&scene=kakan");
   const got = await page.evaluate(() => {
-    const SEL = [".kita-count", ".plate", ".plate-name", ".plate-oya", ".plate-rank", ".plate-riichi", ".plate-arrow", ".dora", ".result-how", ".result-pao", ".pay-list", ".pay-extra", ".result-yaku", ".result-dora", ".result-indicators", ".ind-none", ".result-deltas", ".ryu-row", ".final-table", ".final-headrow", ".final-tobi", ".result-close"];
+    const SEL = [".plate", ".plate-name", ".plate-oya", ".plate-rank", ".plate-riichi", ".plate-arrow", ".dora", ".result-how", ".result-pao", ".pay-list", ".pay-extra", ".result-yaku", ".result-dora", ".result-indicators", ".ind-none", ".result-deltas", ".ryu-row", ".final-table", ".final-headrow", ".final-tobi", ".result-close"];
     const host = document.createElement("div");
     document.body.append(host);
     const v0 = structuredClone(window.__fixed.view());
@@ -580,7 +580,7 @@ test("the font-floor hook --mj-min-font: unset keeps every size; set raises the 
   });
   const found = new Set(Object.keys(got.unset).filter((k) => !k.endsWith("boxes")).map((k) => k.split(" ")[1]));
   // 頼まれた字が、どれかの場面で描かれている（包のあるツモで .result-pao・.pay-list・本場の .pay-extra。.plate-arrow は今の配置にはない）
-  for (const sel of [".kita-count", ".plate", ".plate-name", ".plate-oya", ".plate-rank", ".plate-riichi", ".dora", ".result-how", ".result-pao", ".pay-list", ".pay-extra", ".result-yaku", ".result-dora", ".result-indicators", ".ind-none", ".result-deltas", ".ryu-row", ".final-table", ".final-headrow", ".final-tobi", ".result-close"]) expect(found, sel).toContain(sel);
+  for (const sel of [".plate", ".plate-name", ".plate-oya", ".plate-rank", ".plate-riichi", ".dora", ".result-how", ".result-pao", ".pay-list", ".pay-extra", ".result-yaku", ".result-dora", ".result-indicators", ".ind-none", ".result-deltas", ".ryu-row", ".final-table", ".final-headrow", ".final-tobi", ".result-close"]) expect(found, sel).toContain(sel);
   for (const [k, sizes] of Object.entries(got.unset)) {
     if (k.endsWith("boxes")) continue;
     expect(got.set20[k], k).toEqual(sizes.map((x) => Math.max(x, 20)));
@@ -689,9 +689,15 @@ test("eight places for pulled tiles, the classic layout (replay and stream sizes
   }
 });
 
-test("a table that pulls only the north keeps one tile and its count, even when alice is on", async ({ page }) => {
+// 北だけを抜く卓（天鳳三麻）も、抜いた順に 1 枚ずつの欄（Q-配信-12 の答え、オーナー 2027-01-02。前は 1 枚と「×枚数」）。欄は 4 マス
+test("a table that pulls only the north shows every pulled north in a box of 4 cells", async ({ page }) => {
   await page.goto("/fixed.html?scene=melds");
   await page.waitForSelector("body[data-ready='1']");
-  expect(await page.locator("[data-part=nuki]").count()).toBe(0);
-  expect(await page.locator(".kita-count").allTextContents()).toEqual(["×2", "×2", "×2"]);
+  const grids = page.locator("[data-part=nuki]");
+  await expect(grids).toHaveCount(3);
+  for (const g of await grids.all()) {
+    await expect(g.locator(".nuki-cell")).toHaveCount(4);
+    expect(await g.locator(".tile").evaluateAll((ts) => ts.map((t) => (t as HTMLElement).dataset.tile))).toEqual(["N", "N"]);
+  }
+  await expect(page.locator(".kita-count")).toHaveCount(0);
 });

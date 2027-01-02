@@ -9,7 +9,8 @@
 //   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
-import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, holdWinSwap, prepareTiles, playCues, render, resultKey as keyOf, tableKindNow, useTableRules } from "@mj/render-2d";
+import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, holdWinSwap, prepareTiles, playCues, render, resultKey as keyOf, nukiCellsNow, nukiTable, useTableRules } from "@mj/render-2d";
+import { nukiTwoRows } from "@mj/table-overlay";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, PIECES, type Se, Sound, bgmTone, bgmTrackOf } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs, tableKind } from "@mj/table-model";
@@ -1217,9 +1218,9 @@ function drawNowFixed(stage: FixedStage, animate: boolean, opening = false): voi
   }
   flashes.apply(stage.screen, raw);
   flip.after(stage.screen);
-  // 抜いた牌の 8 枚の欄を出す卓：学習の欄が 60px 低いので、学習の出来事と言葉の説明を外す（STREAM_UI §3.13、オーナー 2026-12-16）。
-  // 北だけの卓の牌譜に戻ったら、出来事を描き直す
-  const nuki = tableKindNow().nukiMany ? "1" : "0";
+  // 自分の抜いた牌の欄が 2 段の卓（フィーバー三麻の 8 枚）：学習の欄が 60px 低いので、学習の出来事と言葉の説明を外す（STREAM_UI §3.13、オーナー 2026-12-16）。
+  // 欄が 1 段の卓（天鳳三麻の 4 枚）・北抜きのない卓の牌譜に戻ったら、出来事を描き直す
+  const nuki = nukiTable() && nukiTwoRows(nukiCellsNow()) ? "1" : "0";
   if ((document.body.dataset.nuki ?? "0") !== nuki) {
     document.body.dataset.nuki = nuki;
     drawTicker();

@@ -1,9 +1,9 @@
-// 抜いた牌の 8 枚の欄（フィーバーなど、北以外も抜く卓。REPLAY_UI §3.1.1、オーナー 2026-12-16 の案 1）の置き場所は、このファイルだけで決める。
+// 抜いた牌の欄（北抜きのある卓の全部。REPLAY_UI §3.1.1、オーナー 2026-12-16 の案 1、Q-配信-12 の答え 2027-01-02）の置き場所は、このファイルだけで決める。
 // 画面の形と席の場所 → 何枚ずつ・どこに。描く側（render-2d の table.ts・fixed.ts）は、この表を読んで並べるだけ。
 // スマホ・3D で「副露の欄の 2 列分に出す」形などに替えるときは、ここに行を足す・替える（オーナー 2026-12-16 の考え）
 import type { PlaceRow } from "./place";
 
-/** 欄を取っておく枚数（1 萬 4・フィ萬 2・バ萬 2）。これより多く抜けるルールでは段が増える */
+/** フィーバー三麻の欄の枚数（1 萬 4・フィ萬 2・バ萬 2）。描く側は卓ごとの枚数（table-model の nukiCells）を使う。nukiRows の既定 */
 export const NUKI_CELLS = 8;
 
 /** 抜いた牌の欄を置く所：固定レイアウトの 4 つの席の場所と、今の形（横画面）の他家・自分（スマホの縦画面は、まだ今の三麻と同じ 1 枚と枚数） */
@@ -54,5 +54,13 @@ const MOVED: Record<string, (r: PlaceRow) => PlaceRow> = {
   learn: (r) => ({ ...r, h: r.h - 60 }),
 };
 
-/** 8 枚の欄を出す卓の、置き場所の表（SHARED_ROWS_2D・GAME_ROWS_2D・STREAM_ROWS_2D に掛ける）。北だけを抜く卓では掛けない */
-export const nukiRows = (rows: readonly PlaceRow[]): PlaceRow[] => rows.map((r) => MOVED[r.id]?.(r) ?? r);
+/** 自分の欄（fixed-self）が 2 段になる卓か：欄の枚数 cells が 1 段の枚数より多い（フィーバー三麻の 8。天鳳三麻の 4 は 1 段） */
+export const nukiTwoRows = (cells: number = NUKI_CELLS): boolean => cells > PLACES["fixed-self"].cols;
+
+/**
+ * 抜いた牌の欄を出す卓（北抜きのある卓。Q-配信-12 の答え、オーナー 2027-01-02 07:50）の、置き場所の表（SHARED_ROWS_2D・GAME_ROWS_2D・
+ * STREAM_ROWS_2D に掛ける）。cells はその卓の欄の枚数（table-model の nukiCells）。自分の欄が 1 段の卓（cells が 4 まで）は、上の段が
+ * ないので配信の学習の欄を低くしない。北抜きのない卓では掛けない
+ */
+export const nukiRows = (rows: readonly PlaceRow[], cells: number = NUKI_CELLS): PlaceRow[] =>
+  rows.map((r) => (r.id === "learn" && !nukiTwoRows(cells) ? r : (MOVED[r.id]?.(r) ?? r)));

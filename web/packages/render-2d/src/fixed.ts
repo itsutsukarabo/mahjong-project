@@ -13,7 +13,7 @@ import { gameEndEl, resultEl } from "./result";
 import { plateNameSize } from "./plate-fit";
 import { applyStates } from "./states";
 import { type RenderOptions, beginPaint, centerEl, doraEl, drawnOf, fitStrip, handGroup, kitaSlot, meldBlock, meldWidth, nukiBeside, place, plateEl, riverEl, sized, sticksEl, stripLength, turnSeat } from "./table";
-import { tableKindNow } from "./table-kind";
+import { nukiTable } from "./table-kind";
 import type { TileRenderer } from "./tiles";
 
 /** 牌の大きさ（幅。GAME_UI §9.10 の決定）と、手牌の下の線の太さ */
@@ -187,7 +187,7 @@ function selfHandEl(view: TableView, opts: FixedOptions, tiles: TileRenderer): H
   exposed.append(melds);
   const k = kitaSlot(s, n, tiles, "fixed-self");
   if (k) exposed.append(k);
-  if (tableKindNow().nukiMany) {
+  if (nukiTable()) {
     const spill = s.melds.reduce((a, m) => a + Math.max(0, meldWidth(m, s.seat, seatPlaces(n, "four"), b.mw) + b.gap - SELF_SLOT), 0);
     const f = selfNukiShift(spill);
     // かたまりは中央にそろえるので、伸びた分は数えず、左へ寄せる量は 2 倍
