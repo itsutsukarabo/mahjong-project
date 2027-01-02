@@ -3,11 +3,13 @@
 #[path = "common/fever.rs"]
 mod fever;
 
+use mj_core::action::Action;
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
 use mj_core::policy::{greedy_choice, uniform_choice};
-use mj_core::rules::{RakeMode, Rules, presets};
+use mj_core::rules::{RakeMode, Rules, TileColor, TileSetRow, presets, tile_set_rows_of};
 use mj_core::shanten::ShantenCalc;
+use mj_core::tile::Tile;
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 
@@ -16,9 +18,16 @@ fn play(rules: &Rules, seed: u64) -> (Game, usize) {
     play_with(rules, seed, false)
 }
 
-/// `biased`：シャンテン数を下げる打ち手（和了・立直・鳴きの分岐を通す）
+/// `biased`：シャンテン数を下げる打ち手（和了・立直・鳴きの分岐を通す）。
+/// シャンテン数の表は、牌の設定 `tiles.set` の卓ではその表から作る（`for_rules`。`tiles.manzu` は読まない：Q-フィーバー-27 の答え b）。
+/// 牌の設定の卓では、ツモ和了が選べる時に表のシャンテン数が和了の形（-1）かも確かめる（Q-フィーバー-30 の答えの 1 の 4）
 fn play_with(rules: &Rules, seed: u64, biased: bool) -> (Game, usize) {
-    let calc = ShantenCalc::new(rules.tiles.manzu);
+    let by_table = !rules.tiles.set.is_empty();
+    let calc = if by_table {
+        ShantenCalc::for_rules(rules)
+    } else {
+        ShantenCalc::new(rules.tiles.manzu)
+    };
     let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
     let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xabcdef);
     let mut steps = 0;
@@ -31,6 +40,16 @@ fn play_with(rules: &Rules, seed: u64, biased: bool) -> (Game, usize) {
                 let mut sorted = d.choices.clone();
                 sorted.sort();
                 assert_eq!(sorted, d.choices, "choices are in spec order");
+                if by_table && d.choices.contains(&Action::Tsumo) {
+                    let k = g.current_kyoku();
+                    let hand = k.concealed_counts(d.seat);
+                    let melds = k.melds(d.seat).len() as u8;
+                    assert_eq!(
+                        calc.shanten(&hand, melds),
+                        -1,
+                        "tsumo is offered, so the hand is a win by the table: {hand:?}"
+                    );
+                }
                 let a = if biased {
                     let k = g.current_kyoku();
                     let hand = k.concealed_counts(d.seat);
@@ -158,4 +177,47 @@ fn random_selfplay_fever_keeps_points_with_rake() {
             .count();
     }
     assert!(horas > 0 && rake > 0, "horas {horas} rake {rake}");
+}
+
+/// 天鳳三麻を牌の設定で書き、萬子の 2m〜8m を 4 枚ずつ足した卓（`tiles.manzu` は三麻の値のまま。Q-フィーバー-27 の答え b）
+fn sanma_all_manzu_set() -> Rules {
+    let mut r = tile_set_rows_of(&presets::tenhou_sanma()).rules;
+    r.table.length = mj_core::rules::GameLength::Tonpuu;
+    for n in 2..=8 {
+        r.tiles.set.push(TileSetRow {
+            tile: format!("{n}m"),
+            color: TileColor::Plain,
+            count: 4,
+            effects: Vec::new(),
+        });
+    }
+    r.validate().expect("a valid tile set table");
+    r
+}
+
+/// Q-フィーバー-30 の答えの 1 の 4：牌の設定の卓（萬子を全部入れた三麻）で、シャンテン数を下げる打ち手が表のシャンテン数で打ち、
+/// ツモ和了が選べる時の手が表で和了の形になる。前の形（`ShantenCalc::new(manzu)`：三麻の萬子は 1m・9m だけ）では、2m〜8m を使った
+/// 和了の手のシャンテン数が -1 にならずに落ちる
+#[test]
+fn biased_selfplay_on_a_tile_set_sanma_with_all_manzu() {
+    let rules = sanma_all_manzu_set();
+    let games = if cfg!(debug_assertions) { 12 } else { 40 };
+    let (mut horas, mut manzu_tsumo) = (0, 0);
+    for seed in 0..games {
+        let (g, _) = play_with(&rules, seed, true);
+        check_invariants(&rules, &g);
+        for e in g.kyokus().flatten() {
+            if let Event::Hora(h) = e {
+                horas += 1;
+                // ツモ和了で、手に 2m〜8m がある
+                let mid = |t: &Tile| (1..=7).contains(&t.kind().index());
+                manzu_tsumo +=
+                    usize::from(h.actor == h.target && (mid(&h.pai) || h.tehai.iter().any(mid)));
+            }
+        }
+    }
+    assert!(
+        horas > 0 && manzu_tsumo > 0,
+        "horas {horas}, 2m-8m tsumo {manzu_tsumo}"
+    );
 }
