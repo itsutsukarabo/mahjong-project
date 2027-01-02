@@ -2,7 +2,7 @@
 // §9.19-4 の "screen"）と、重ねる表示（paintOverlay。置き場所は 3D の表 rows3d と anchors3d の点）を重ねる。
 // 返すものは 2D の renderFixed と同じ形（FixedScreen）なので、画面の側のボタン・窓・フィーバーの重ね表示はそのまま使える
 import type { TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, paintOverlay, paintSelfHand } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, paintOverlay, paintSelfHand, tileFaceSource } from "@mj/render-2d";
 import { type PlaceRow, type Quad, placeOverlays, quadOf } from "@mj/table-overlay";
 import { makeCamera } from "./camera";
 import type { GL3D } from "./gl";
@@ -42,6 +42,8 @@ export function render3D(container: HTMLElement, view: TableView, opts: FixedOpt
   const self = host(container, "fx-host-self3d");
   const over = host(container, "fx-host-over");
   const layout = layoutTable(view, opts.viewSeat);
+  // 牌の面の絵（S1）：2D と同じ一枚絵（prepareTiles で決めたもの）。同じ絵なら作り直さない
+  gl.scene.setFaces(tileFaceSource());
   gl.draw(layout);
   paintSelfHand(self, view, opts);
   const anchors = anchors3d(layout, makeCamera(), (key) => domQuad(self, key, opts.scale ?? 1));

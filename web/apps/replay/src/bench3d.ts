@@ -1,8 +1,9 @@
 // 3D の卓の測りの頁（第三段階の S8、オーナー 2027-01-02 18:25）：決まった卓を 30 秒描き、
 // 1 コマの時間の中央・95% 点・落ちたコマ・GPU の名前・画面の大きさを 1 行で出す（@mj/render-3d の benchLine）。
 // 推奨の端末の名前の表（RECOMMENDED_GPUS）を、オーナーが手元の端末で測って決めるための物。LAN の中だけで開く
-// 引数：s=<秒>（既定 30。テストで短くする）
+// 引数：s=<秒>（既定 30。テストで短くする）、faces=0（牌の面の絵を張らない。S1 の画素の確かめで比べる）
 import type { SeatView, TableView } from "@mj/log-types";
+import { prepareTiles, tileFaceSource } from "@mj/render-2d";
 import { benchLine, benchSummary, detectGpu, layoutTable, mountGL } from "@mj/render-3d";
 
 const params = new URLSearchParams(location.search);
@@ -36,7 +37,9 @@ canvas.width = 1920;
 canvas.height = 1080;
 stage.append(canvas);
 const dpr = Math.min(2, devicePixelRatio || 1);
-const gl = mountGL(canvas, { pixelRatio: dpr });
+// 牌の面の絵（S1）：2D と同じ一枚絵
+if (params.get("faces") !== "0") await prepareTiles();
+const gl = mountGL(canvas, { pixelRatio: dpr, faces: params.get("faces") === "0" ? null : tileFaceSource() });
 const gpu = detectGpu();
 const screenSize = { w: screen.width, h: screen.height, dpr: devicePixelRatio || 1 };
 const layout = layoutTable(view, 0);

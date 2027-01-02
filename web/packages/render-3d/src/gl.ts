@@ -52,6 +52,20 @@ export interface TileMeta {
   sideways: boolean;
 }
 
+/**
+ * 牌の面の絵の口（S1）：一枚絵と、見える牌の表記 → UV [u0, v0, u1, v1]（下が 0）。@mj/render-2d の tileFaceSource() がこの形を返す。
+ * 渡すのは見える牌（寝かせて表の牌）の名前だけ。伏せた牌・見えない牌（pai が null）には面を張らない
+ */
+export interface FaceSource {
+  canvas: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
+  uv(tile: string): readonly [number, number, number, number] | null;
+}
+
+/** 面の板が持つもの（見える牌の名前だけ。テスト・確かめ用） */
+export interface FaceMeta {
+  pai: string;
+}
+
 export interface Scene3D {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -59,6 +73,8 @@ export interface Scene3D {
   update(layout: Layout3D | null): void;
   /** 今ある牌の箱（id → 箱） */
   tiles(): ReadonlyMap<string, THREE.Mesh>;
+  /** 牌の面の絵を替える（null で外す。一枚絵を作り直した時も呼ぶ）。次の update から張る */
+  setFaces(src: FaceSource | null): void;
   dispose(): void;
 }
 
@@ -101,6 +117,53 @@ export function buildScene(spec: CameraSpec = CAMERA_3D, screen: { w: number; h:
   const tileMat = mat(COLORS_3D.tile);
   const backMat = mat(COLORS_3D.back);
   const live = new Map<string, THREE.Mesh>();
+  // 牌の面（S1）：箱の上の面に重ねる板。材質は 1 つ（一枚絵の絵）で、牌ごとの違いは板の UV だけ（牌の名前ごとに 1 つの形を使い回す）
+  let faces: FaceSource | null = null;
+  let faceTex: THREE.Texture | null = null;
+  let faceMat: THREE.MeshLambertMaterial | null = null;
+  const faceGeo = new Map<string, THREE.PlaneGeometry>();
+  const dropFaces = () => {
+    for (const g of faceGeo.values()) g.dispose();
+    faceGeo.clear();
+    faceTex?.dispose();
+    faceMat?.dispose();
+    faceTex = null;
+    faceMat = null;
+  };
+  const geoOf = (pai: string): THREE.PlaneGeometry | null => {
+    const hit = faceGeo.get(pai);
+    if (hit) return hit;
+    const uv = faces?.uv(pai);
+    if (!uv) return null;
+    const g = new THREE.PlaneGeometry(1, 1);
+    // 板を寝かせる（絵の上が −z：席から見て奥＝卓の中央の向き）
+    g.rotateX(-Math.PI / 2);
+    const [u0, v0, u1, v1] = uv;
+    // PlaneGeometry の頂点の順：左上・右上・左下・右下
+    g.setAttribute("uv", new THREE.Float32BufferAttribute([u0, v1, u1, v1, u0, v0, u1, v0], 2));
+    faceGeo.set(pai, g);
+    return g;
+  };
+  const putFace = (mesh: THREE.Mesh, t: Tile3D) => {
+    let face = mesh.children.find((c): c is THREE.Mesh => c.name === "face");
+    const geo = !t.stand && !t.faceDown && t.pai && faceMat ? geoOf(t.pai) : null;
+    if (!geo || !t.pai) {
+      if (face) mesh.remove(face);
+      return;
+    }
+    if (!face) {
+      face = new THREE.Mesh(geo, faceMat!);
+      face.name = "face";
+      mesh.add(face);
+    }
+    face.geometry = geo;
+    face.material = faceMat!;
+    // 箱の上の面の少し上（箱の大きさは親の scale。横の牌は左に 90° 倒す：絵の上が席から見て左）
+    face.position.set(0, 0.5 + 0.004, 0);
+    face.rotation.set(0, t.sideways ? Math.PI / 2 : 0, 0);
+    const meta: FaceMeta = { pai: t.pai };
+    face.userData = meta;
+  };
   const place = (mesh: THREE.Mesh, t: Tile3D) => {
     const c = toWorld(t.pos, t.u, t.v, t.y + t.h / 2);
     mesh.position.set(c[0], c[1], c[2]);
@@ -110,6 +173,7 @@ export function buildScene(spec: CameraSpec = CAMERA_3D, screen: { w: number; h:
     mesh.material = t.faceDown ? backMat : tileMat;
     const meta: TileMeta = { id: t.id, seat: t.seat, stand: t.stand, faceDown: t.faceDown, sideways: t.sideways };
     mesh.userData = meta;
+    putFace(mesh, t);
   };
   return {
     scene,
@@ -134,7 +198,25 @@ export function buildScene(spec: CameraSpec = CAMERA_3D, screen: { w: number; h:
         }
     },
     tiles: () => live,
+    setFaces(src) {
+      // 同じ一枚絵なら作り直さない（tileFaceSource() は呼ぶたびに新しい口を返すので、絵の canvas で比べる）
+      if (src && faces && src.canvas === faces.canvas) {
+        faces = src;
+        return;
+      }
+      if (!src && !faces) return;
+      for (const mesh of live.values()) for (const c of [...mesh.children]) if (c.name === "face") mesh.remove(c);
+      dropFaces();
+      faces = src;
+      if (!src) return;
+      faceTex = new THREE.Texture(src.canvas as HTMLCanvasElement);
+      faceTex.colorSpace = THREE.SRGBColorSpace;
+      faceTex.anisotropy = 4;
+      faceTex.needsUpdate = true;
+      faceMat = new THREE.MeshLambertMaterial({ map: faceTex, transparent: true });
+    },
     dispose() {
+      dropFaces();
       box.dispose();
       for (const m of mats) m.dispose();
       live.clear();
@@ -164,7 +246,7 @@ export interface GL3D {
  * canvas に 1920×1080 の論理の大きさで描く（画面の拡大は canvas の CSS の大きさで、2D の #screen と同じ）。
  * WebGL が使えないか、文脈が作れなければ null（呼ぶ側が 2D に戻る）
  */
-export function mountGL(canvas: HTMLCanvasElement, o: { pixelRatio?: number; spec?: CameraSpec } = {}): GL3D | null {
+export function mountGL(canvas: HTMLCanvasElement, o: { pixelRatio?: number; spec?: CameraSpec; faces?: FaceSource | null } = {}): GL3D | null {
   if (!canUseWebGL(canvas.ownerDocument)) return null;
   let renderer: THREE.WebGLRenderer;
   try {
@@ -175,6 +257,7 @@ export function mountGL(canvas: HTMLCanvasElement, o: { pixelRatio?: number; spe
   renderer.setPixelRatio(o.pixelRatio ?? 1);
   renderer.setSize(SCREEN.w, SCREEN.h, false);
   const scene = buildScene(o.spec);
+  if (o.faces) scene.setFaces(o.faces);
   return {
     scene,
     draw(layout) {

@@ -9,7 +9,7 @@ import { FEVER_URLS } from "./tiles-fever";
 import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 import { type LogRules, nukiCells, tableKind, tileSetOf } from "@mj/table-model";
 import { setNukiCells, setScoring, setTableKind, tableKindNow } from "./table-kind";
-import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
+import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, tilesNow, useTiles } from "./tiles";
 
 /** 牌の絵の一式。fluffy：FluffyStuff の riichi-mahjong-tiles（CC0。裏だけは自前の絵）、own：自前の SVG（tile-art.ts） */
 export type TileSetId = "fluffy" | "own";
@@ -294,4 +294,29 @@ export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[
       return e;
     },
   };
+}
+
+/** 3D の卓（@mj/render-3d）に渡す牌の面の絵：一枚絵（縦向き）と、牌の表記 → その面の UV（0〜1、下が 0。マスの 1 画素内側） */
+export interface TileFaceSource {
+  canvas: HTMLCanvasElement;
+  /** 見える牌の面の UV [u0, v0, u1, v1]（一枚絵にない牌・裏・伏せた牌は null） */
+  uv(tile: string): readonly [number, number, number, number] | null;
+}
+
+/** 一枚絵の牌の面の UV（canvas の上の画素を、下が 0 の UV に。隣のマスがにじまないようマスの 1 画素内側） */
+export function atlasFaceUv(a: TileAtlas, tile: string): readonly [number, number, number, number] | null {
+  if (tile === "?" || !a.index.has(tile)) return null;
+  const r = a.map[tile]!;
+  const W = a.up.width;
+  const H = a.up.height;
+  return [(r.x + 1) / W, 1 - (r.y + r.h - 1) / H, (r.x + r.w - 1) / W, 1 - (r.y + 1) / H];
+}
+
+/** 今使っている一枚絵の描き方（prepareTiles で決めたもの）から、3D の牌の面の絵の口。一枚絵でない描き方（svg）では null */
+export function tileFaceSource(r: TileRenderer | AtlasRenderer = tilesNow()): TileFaceSource | null {
+  const levels = (r as Partial<AtlasRenderer>).levels;
+  const top = levels?.[levels.length - 1];
+  if (!top) return null;
+  const a = top.atlas;
+  return { canvas: a.up, uv: (t) => atlasFaceUv(a, t) };
 }

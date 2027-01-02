@@ -114,3 +114,73 @@ describe("the scene of boxes", () => {
     expect(TILE.w).toBe(1);
   });
 });
+
+describe("the faces of the tiles (S1)", () => {
+  /** 一枚絵の代わり：名前ごとに違う UV を返し、聞かれた名前を覚える */
+  const fakeFaces = () => {
+    const asked = new Set<string>();
+    const names = ["1m", "2p", "3p", "4p", "5s", "6s", "7s", "9p", "N", "P", "C", "5p", "1s"];
+    return {
+      asked,
+      src: {
+        canvas: { width: 100, height: 40 } as unknown as HTMLCanvasElement,
+        uv(t: string) {
+          asked.add(t);
+          const i = names.indexOf(t);
+          return i < 0 ? null : ([i / 20, 0, i / 20 + 0.05, 0.1] as const);
+        },
+      },
+    };
+  };
+  const facesOf = (s: ReturnType<typeof buildScene>) =>
+    new Map([...s.tiles()].flatMap(([id, m]) => m.children.filter((c) => c.name === "face").map((c) => [id, c as THREE.Mesh] as const)));
+
+  it("puts a face on every lying face-up tile with the name of the table, and none on face-down or standing tiles", () => {
+    const s = buildScene();
+    const f = fakeFaces();
+    s.setFaces(f.src);
+    const l = layoutTable(busy(), 0);
+    s.update(l);
+    const faces = facesOf(s);
+    const want = l.tiles.filter((t) => !t.stand && !t.faceDown && t.pai);
+    expect(want.length).toBeGreaterThan(40);
+    expect([...faces.keys()].sort()).toEqual(want.map((t) => t.id).sort());
+    for (const t of want) expect(faces.get(t.id)!.userData).toEqual({ pai: t.pai });
+    // 伏せた牌・立てた牌・見えない牌には面がなく、その名前を一枚絵の口に聞かない（聞いたのは見える牌の名前だけ）
+    for (const t of l.tiles.filter((t) => t.stand || t.faceDown || !t.pai)) expect(faces.has(t.id)).toBe(false);
+    expect([...f.asked].sort()).toEqual([...new Set(want.map((t) => t.pai!))].sort());
+  });
+  it("turns the face of a sideways tile a quarter to the left, and shares one shape per name", () => {
+    const s = buildScene();
+    s.setFaces(fakeFaces().src);
+    const l = layoutTable(busy(), 0);
+    s.update(l);
+    const faces = facesOf(s);
+    const side = l.tiles.filter((t) => faces.has(t.id) && t.sideways);
+    expect(side.length).toBeGreaterThan(0);
+    for (const t of l.tiles.filter((t) => faces.has(t.id))) expect(faces.get(t.id)!.rotation.y).toBeCloseTo(t.sideways ? Math.PI / 2 : 0, 9);
+    const byName = new Map<string, THREE.BufferGeometry>();
+    for (const t of l.tiles.filter((t) => faces.has(t.id))) {
+      const g = faces.get(t.id)!.geometry;
+      expect(byName.get(t.pai!) ?? g).toBe(g);
+      byName.set(t.pai!, g);
+    }
+  });
+  it("draws no face without the atlas, takes faces off with null, and keeps the material for the same atlas", () => {
+    const s = buildScene();
+    const l = layoutTable(busy(), 0);
+    s.update(l);
+    expect(facesOf(s).size).toBe(0);
+    const f = fakeFaces();
+    s.setFaces(f.src);
+    s.update(l);
+    const mat = [...facesOf(s).values()][0]!.material;
+    s.setFaces({ ...f.src });
+    s.update(l);
+    expect([...facesOf(s).values()][0]!.material).toBe(mat);
+    s.setFaces(null);
+    expect(facesOf(s).size).toBe(0);
+    s.update(l);
+    expect(facesOf(s).size).toBe(0);
+  });
+});
