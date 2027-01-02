@@ -1622,6 +1622,109 @@ test("the new alice in a friend room: the host picks it in the room's detailed s
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+/** 天鳳四麻 ＋ 北抜き ＋ 牌の設定（北の黒 2・金 2、どちらも効果 4〔和了に使える抜き牌〕、赤 5 なし）の詳細設定（game-pick.spec の T4e と同じ卓） */
+function yonmaNukiEdits(): Record<string, unknown> {
+  const kinds = [..."mps"].flatMap((x) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${x}`)).concat(["E", "S", "W", "N", "P", "F", "C"]);
+  const set = kinds.map((t) => ({ tile: t, color: "plain", count: t === "N" ? 2 : 4, effects: t === "N" ? [[4, 1]] : ([] as number[][]) }));
+  set.splice(kinds.indexOf("N") + 1, 0, { tile: "N", color: "gold", count: 2, effects: [[4, 1]] });
+  return { "kita.mode": "nukidora", "tiles.red_fives.m": 0, "tiles.red_fives.p": 0, "tiles.red_fives.s": 0, "tiles.set": set };
+}
+
+/** 人の打ち方（抜ければ金の北から抜く、和了できれば和了、ほかはツモ切り・見送り）。種を探す時と画面で同じもの */
+const nukiFirst = (c: string[]): string => c.find((a) => a.startsWith("kita:Ng")) ?? c.find((a) => a.startsWith("kita")) ?? c.find((a) => /^(tsumo|ron|hora)/.test(a)) ?? c.find((a) => a.startsWith("dahai:") && a.endsWith(":tsumogiri")) ?? c.find((a) => a === "pass") ?? c[0]!;
+
+/** yonmaNukiEdits の半荘（友人戦の天鳳四麻は半荘だけ）で、人 2 人のどの座り方（6 通り）でも、人が金の北を抜く種（AI の席は RuleBot） */
+function yonmaNukiSeed(edits: Record<string, unknown>): string {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  const pulled = (seed: string, people: number[]) => {
+    const s = new TableSession(JSON.stringify({ rules: { base: "tenhou-yonma", edits: { ...edits, "table.length": "hanchan" } }, seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c", "d"], engine_git: "test", length: "hanchan", time: null }), new Uint8Array(people));
+    while (!s.is_over()) {
+      const humans = JSON.parse(s.humans()) as [number, string[]][];
+      const bots = (JSON.parse(s.opponents()) as [number, string[]][]).map(([x]): [number, string] => [x, s.rulebot(x)]);
+      s.act(JSON.stringify([...humans.map(([x, c]): [number, string] => [x, nukiFirst(c)]), ...bots]));
+    }
+    const ok = s
+      .finished_log()
+      .split("\n")
+      .filter((l) => l.trim())
+      .some((l) => {
+        const e = JSON.parse(l) as { type: string; actor?: number; pai?: string };
+        return e.type === "kita" && e.pai === "Ng" && people.includes(e.actor!);
+      });
+    s.free();
+    return ok;
+  };
+  const sets = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+  for (let n = 1; n < 300; n++) if (sets.every((p) => pulled(`0x${n.toString(16)}`, p))) return `0x${n.toString(16)}`;
+  throw new Error("no such game");
+}
+
+test("a friend room of tenhou-yonma with a tile set and a gold north (C2 (i)): 2 people and 2 RuleBots play a hanchan to the end, a person pulls the gold north, and no screen paints an own tile without its picture", async ({ browser }) => {
+  test.setTimeout(hang(1_200_000));
+  const edits = yonmaNukiEdits();
+  const at = await serve({ MJ_GS_TEST_WIN: "1000", MJ_GS_TEST_SEED: yonmaNukiSeed(edits) });
+  // 自分の手牌（.slot）の牌に絵の名前のない時が 1 度でもあれば数える（C5：色の牌の絵の用意の前に描いていた）
+  const watch = async (p: Page): Promise<void> => {
+    await p.addInitScript(() => {
+      const w = window as unknown as { faceless: string[] };
+      w.faceless = [];
+      new MutationObserver(() => {
+        for (const t of document.querySelectorAll<HTMLElement>("#table .slot .tile")) if (!t.dataset.face) w.faceless.push(t.closest<HTMLElement>(".slot")?.dataset.action ?? t.className);
+      }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-face", "class"] });
+    });
+  };
+  const a = await host(browser, "主", { at, before: watch });
+  const b = await openPage(browser, a.url.replace("#", "&anim=0#"), watch).then(async (s) => {
+    await expect(s.page.locator("#online")).toBeVisible();
+    await s.page.locator("#onName").fill("友");
+    await s.page.locator("#onJoin").click();
+    await expect(s.page.locator("#lobby")).toBeVisible();
+    await sit(s);
+    return s;
+  });
+  await a.page.locator("#lobbyRules").selectOption("tenhou-yonma");
+  for (const s of [a, b]) await expect(s.page.locator("#lobbySeats li")).toHaveCount(4);
+  // 友人戦の天鳳四麻は半荘だけ（対局の形の欄は選べない）
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("天鳳四麻・半荘");
+  // 詳細設定の窓の欄を変えたのと同じ道（editRule）で、1 つずつ部屋に送る
+  for (const [k, v] of Object.entries(edits)) {
+    await a.page.evaluate(([k, v]) => window.__game.editRule(k as string, v), [k, v] as [string, unknown]);
+  }
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText(`詳細設定で ${Object.keys(edits).length} 個の項目を変えています`);
+  for (const seat of [2, 3]) if ((await seatRow(a, seat).getAttribute("data-kind")) !== "ai") await putAi(a, seat);
+  await begin(a, b);
+  await Promise.all([a, b].map(started));
+  const play = async (s: Screen) => {
+    for (;;) {
+      const h = await s.page.waitForFunction(
+        () => {
+          const g = window.__game;
+          if (!document.getElementById("crash")!.hidden) return "crash";
+          if (g.over()) return "over";
+          return g.choices() ? "play" : null;
+        },
+        null,
+        { timeout: hang(60_000) },
+      );
+      const what = await h.jsonValue();
+      if (what === "over") return;
+      if (what === "crash") throw new Error(await s.page.locator("#crash").innerText());
+      const c = await s.page.evaluate(() => window.__game.choices());
+      if (c) await s.page.evaluate((a) => window.__game.act(a), nukiFirst(c));
+    }
+  };
+  await Promise.all([play(a), play(b)]);
+  expect(await a.page.evaluate(() => window.__game.config()!.rules)).toEqual({ base: "tenhou-yonma", edits: expect.objectContaining({ "kita.mode": "nukidora", "tiles.set": edits["tiles.set"] }) });
+  // 2 つの画面に同じ行が届き、人のどちらかが金の北を抜いた
+  expect(lines(a).length).toBe(lines(b).length);
+  const seats = await Promise.all([a, b].map((s) => s.page.evaluate(() => window.__game.config()!.human_seat)));
+  expect(lines(a).filter((e) => e.type === "kita" && e.pai === "Ng" && seats.includes(e.actor as number)).length).toBeGreaterThan(0);
+  expect(lines(a).some((e) => e.type === "game_end")).toBe(true);
+  for (const s of [a, b]) expect(await s.page.evaluate(() => (window as unknown as { faceless: string[] }).faceless)).toEqual([]);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 // ---- 家の LAN の確かめ（GAME_LAN_TRIAL §8）のうち、2 つのブラウザの場面で自動にできる所（§8.1 の表。オーナー 2026-12-31 の列の後ろの (1)） ----
 
 /** タイトルの「友人と打つ」から部屋に戻る（同じブラウザの、新しいタブか、やめた後のタイトル）：招待の URL のままなら窓の「入る」、そうでなければ「入った部屋」の一覧から（comeBack と同じ分け方） */
