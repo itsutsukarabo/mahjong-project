@@ -135,12 +135,21 @@ fn each_violation_id_has_one_handling() {
             "wall.layout+wall.rinshan_tiles",
         ]
     );
-    for (id, v) in &by_id {
+    // tiles.set だけは、1 つの番号の中で直し方が分かれる（Q-対戦-8 の答えの 2a：mj-core の番号は分けない）。牌の設定の
+    // まとまりの部品か CSV から起きる行は Refuse、その前に断る行は NotReachable。どの行がどちらかは tiles_edit.rs の
+    // tile_set_relations_match_what_the_tiles_group_can_reach が起こして確かめる
+    for (id, v) in by_id.iter().filter(|(id, _)| **id != "tiles.set") {
         assert!(
             v.iter().all(|(h, _)| *h == v[0].0),
             "{id}: the handling is not one: {v:?}"
         );
     }
+    assert!(
+        by_id["tiles.set"]
+            .iter()
+            .all(|(h, _)| *h != Handling::Repair),
+        "tiles.set is not repaired by Table::edit (using the tile settings repairs with tile_set_rows_of)"
+    );
     // 値で替わる番号（キーが値で決まる 4 つ）は、言葉で突き合わせ、どれも詳細設定からは起きない
     let dynamic: Vec<&str> = RELATIONS
         .iter()

@@ -777,6 +777,161 @@ mod tests {
         assert!(!w.edits.contains_key(TILES_SET));
     }
 
+    /// 言葉の型（`{…}` は値で替わる所）に合うか：型の字の切れ目が、順に全部 `got` に入っている
+    fn fits(got: &str, tpl: &str) -> bool {
+        let mut rest = got;
+        for piece in tpl.split(['{', '}']).step_by(2).filter(|p| !p.is_empty()) {
+            match rest.find(piece) {
+                Some(i) => rest = &rest[i + piece.len()..],
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// RELATIONS の tiles.set の行（R27）の直し方が、牌の設定のまとまり（tiles_edit の口・CSV の取り込み）から本当に起きるかと
+    /// 合う（Q-対戦-8 の答えの ④、オーナー 2027-01-02 11:00 の C4）。起きる行は Refuse（validate の言葉のまま断り、何も変えない）、
+    /// 起きない行は NotReachable（その前に部品か CSV の読み口が断る）。行が足されたら、ここにも起こし方を足す
+    #[test]
+    fn tile_set_relations_match_what_the_tiles_group_can_reach() {
+        use crate::rules_edit::{Handling, RELATIONS};
+        let t = Table::repo();
+        let b = "tenhou-yonma";
+        // 牌の設定を使った卓（赤 5 は 1 枚ずつの行になり、今の牌の項目は何もない値）
+        let x = edit(&t, b, &Edits::new(), &Op::Use).unwrap();
+        let rows = |r: &[TileSetRow]| toml::Value::try_from(r).unwrap();
+        let on = |o: &str| edit(&t, b, &x.edits, &op(o));
+        // 北に効果 4 の付いた北抜きの卓
+        let mut kita_rows = x.rules.tiles.set.clone();
+        kita_rows
+            .iter_mut()
+            .find(|r| r.tile == "N" && r.color == TileColor::Plain)
+            .unwrap()
+            .effects
+            .push((4, 1));
+        let mut k = x.edits.clone();
+        k.insert("kita.mode".into(), toml::Value::String("nukidora".into()));
+        k.insert(TILES_SET.into(), rows(&kita_rows));
+        t.rules_full(b, &k).unwrap();
+        let unmade = EFFECTS.iter().find(|i| !i.made);
+        let mut seen = Vec::new();
+        for r in RELATIONS.iter().filter(|r| r.keys == TILES_SET) {
+            let m = r.message;
+            // 起こし方（画面の部品か CSV の取り込みで作れる変更）。None は起きない：その理由をその場で確かめる
+            let got: Option<Result<Edited, String>> = if m.contains("must be its plain value") {
+                // CSV の取り込み（main.ts の importTilesCsv：読んだ行を tiles.set に入れる）。赤 5 の項目は基本のまま
+                Some(t.edit(b, &Edits::new(), TILES_SET, rows(&x.rules.tiles.set)))
+            } else if m.contains("needs a tile with effect") {
+                // 牌の設定を使った卓で、北抜きを入れる（北に効果 4・5 がない）
+                Some(t.edit(
+                    b,
+                    &x.edits,
+                    "kita.mode",
+                    toml::Value::String("nukidora".into()),
+                ))
+            } else if m.contains("needs kita.mode") {
+                Some(on(
+                    r#"{"op":"effect","tile":"N","color":"plain","id":4,"value":1}"#,
+                ))
+            } else if m.contains("is not supported with tiles.set yet") {
+                // アリス・フィーバーの入れる項目は、牌の設定を出す基本では出さない（変えられない）
+                for key in ["alice.enabled", "fever.trigger_sevens"] {
+                    let no = t
+                        .edit(b, &x.edits, key, toml::Value::Boolean(true))
+                        .unwrap_err();
+                    assert!(no.contains("cannot be changed"), "{key}: {no}");
+                }
+                None
+            } else if m.contains("is not a tile kind") {
+                // 画面の牌の選び口は 34 種類だけ、CSV は読む時に断る
+                assert!(
+                    csv_read("9z,なし,1\n").unwrap_err()[0]
+                        .message
+                        .contains("分かりません")
+                );
+                None
+            } else if m.contains("cannot be") {
+                // 「＋ 色の行を足す」は 34 種類 × どの色も選べ、付けられるかはエンジンが決める
+                Some(on(r#"{"op":"add","tile":"1m","color":"pocchi"}"#))
+            } else if m.contains("is given twice") {
+                // 同じ牌と色の行は、足す時（apply）と CSV を読む時に断る
+                assert!(
+                    on(r#"{"op":"add","tile":"5p","color":"red"}"#)
+                        .unwrap_err()
+                        .contains("もうあります")
+                );
+                assert!(
+                    csv_read("N,金,1\nN,金,1\n").unwrap_err()[0]
+                        .message
+                        .contains("にもあります")
+                );
+                None
+            } else if m.contains("effect {id} is not supported yet") {
+                // 画面の「＋ 効果」は作った効果だけ。CSV は作っていない効果も読むので、validate が断る。作っていない効果がなければ起きない
+                unmade.map(|i| {
+                    let mut w = x.rules.tiles.set.clone();
+                    w[0].effects.push((i.id, i.max.min(1)));
+                    t.edit(b, &x.edits, TILES_SET, rows(&w))
+                })
+            } else if m.starts_with("tiles.set: {} {}: {e}") {
+                // 効果の決まり（効果 4 と 5 を同じ牌に）。CSV は読む時に断るが、「＋ 効果」は validate が断る
+                Some(edit(
+                    &t,
+                    b,
+                    &k,
+                    &op(r#"{"op":"effect","tile":"N","color":"plain","id":5,"value":1}"#),
+                ))
+            } else if m.contains("<= 8 in all colors") {
+                Some(on(
+                    r#"{"op":"count","tile":"5p","color":"plain","count":8}"#,
+                ))
+            } else if m.contains("<= 200") {
+                // 黒の行を 1 つずつ 8 枚に（赤 5 のある種類は 7 枚）
+                let mut z = x.edits.clone();
+                let mut last = None;
+                for i in 0..mj_core::tile::NUM_KINDS as u8 {
+                    let tile = TileKind::new(i).unwrap().to_string();
+                    let n = if tile.starts_with('5') && i < 27 {
+                        7
+                    } else {
+                        8
+                    };
+                    let o = Op::Count {
+                        tile,
+                        color: TileColor::Plain,
+                        count: n,
+                    };
+                    match edit(&t, b, &z, &o) {
+                        Ok(w) => z = w.edits,
+                        Err(e) => {
+                            last = Some(Err(e));
+                            break;
+                        }
+                    }
+                }
+                last
+            } else {
+                panic!("R27 {m}: add how the tiles group reaches it (or why it cannot)");
+            };
+            let want = if got.is_some() {
+                Handling::Refuse
+            } else {
+                Handling::NotReachable
+            };
+            if let Some(g) = got {
+                let no = g.expect_err(m);
+                assert!(fits(&no, m), "{m}: {no}");
+            }
+            assert_eq!(r.handling, want, "{m}");
+            seen.push(m);
+        }
+        assert_eq!(
+            seen.len(),
+            RELATIONS.iter().filter(|r| r.keys == TILES_SET).count()
+        );
+        assert!(seen.len() >= 11, "{seen:?}");
+    }
+
     #[test]
     fn use_and_stop_go_through_the_engine() {
         let t = Table::repo();

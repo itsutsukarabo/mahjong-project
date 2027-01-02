@@ -530,26 +530,28 @@ pub const RELATIONS: &[Relation] = {
             "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)",
             Repair,
         ),
-        // 牌の設定の新しい形の卓（段 2 の T4、tiles.set）の確かめ。詳細設定のカタログに tiles.set はまだなく、画面からは起きない
-        // （Q-フィーバー-9 の答え、オーナー 2026-12-31。カタログに出す形と、この 9 行の直し方は、対戦が段 3 の前に案を書く：Q-フィーバー-13）
+        // 牌の設定の新しい形の卓（tiles.set）の確かめ。tiles.set は出し方の表では出さず、牌の設定のまとまり（tiles_edit の口と CSV の
+        // 取り込み。どちらも Table::edit を通る）からだけ変わる（Q-対戦-10 の答えの (1)）。まとまりの部品か CSV から起きる行は Refuse
+        // （validate の言葉のまま断る）、その前に部品か CSV の読み口が断る行は NotReachable（Q-対戦-8 の答えの ④、オーナー 2027-01-02 の C4。
+        // 起こし方は tiles_edit.rs の tile_set_relations_match_what_the_tiles_group_can_reach）
         rel(
             "R27",
             "tiles.set",
             "tiles.set: {key} must be its plain value with tiles.set",
-            NotReachable,
+            Refuse,
         ),
         // 段 2 の T4e-ii：抜きと効果 4・5 の組（CUSTOM_TILES_PLAN §5.5 の 3 の表）
         rel(
             "R27",
             "tiles.set",
             "tiles.set: kita.mode = nukidora needs a tile with effect 4 or 5",
-            NotReachable,
+            Refuse,
         ),
         rel(
             "R27",
             "tiles.set",
             "tiles.set: effect 4 or 5 needs kita.mode = nukidora",
-            NotReachable,
+            Refuse,
         ),
         rel(
             "R27",
@@ -563,22 +565,18 @@ pub const RELATIONS: &[Relation] = {
             "tiles.set: {} is not a tile kind",
             NotReachable,
         ),
-        rel(
-            "R27",
-            "tiles.set",
-            "tiles.set: {} cannot be {}",
-            NotReachable,
-        ),
+        rel("R27", "tiles.set", "tiles.set: {} cannot be {}", Refuse),
         rel(
             "R27",
             "tiles.set",
             "tiles.set: {} {} is given twice",
             NotReachable,
         ),
-        rel("R27", "tiles.set", "tiles.set: {} {}: {e}", NotReachable),
+        rel("R27", "tiles.set", "tiles.set: {} {}: {e}", Refuse),
         rel(
             "R27",
             "tiles.set",
+            // 効果を全部作り終えた（T6 の後、EFFECTS の made が全部真）ので起きない。作っていない効果が足されたら、CSV から起きる（Refuse）
             "tiles.set: effect {id} is not supported yet",
             NotReachable,
         ),
@@ -586,13 +584,13 @@ pub const RELATIONS: &[Relation] = {
             "R27",
             "tiles.set",
             "tiles.set: {name} must be <= 8 in all colors (got {c})",
-            NotReachable,
+            Refuse,
         ),
         rel(
             "R27",
             "tiles.set",
             "tiles.set: the number of tiles must be <= 200 (got {total})",
-            NotReachable,
+            Refuse,
         ),
         rel(
             "R7",
