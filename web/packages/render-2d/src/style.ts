@@ -326,7 +326,9 @@ export const css = `
   --accent: #f0b429; --plus: #3ec27a; --minus: #e5534b; --band-bg: #172230; --line: #3a4a5e;
 }
 .fx-table { background: radial-gradient(ellipse at center, #1c2938 0%, #141e2a 70%, #111923 100%); }
-.fx-table > * { position: absolute; box-sizing: border-box; }
+.fx-table > *, .fx-center3d > * { position: absolute; box-sizing: border-box; }
+/* 3D の中央の板の字（S2）：地と枠は 3D の板が描く（DOM の地が、板より手前で高さのある河の牌の上の端を隠さないように） */
+.fx-center3d > .center { background: transparent; border-color: transparent; box-shadow: none; }
 .fx-overlay > * { pointer-events: auto; }
 .fx-overlay > .shout-anchor { pointer-events: none; }
 .fx .river { width: max-content; }

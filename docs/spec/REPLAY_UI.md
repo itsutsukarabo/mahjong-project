@@ -418,6 +418,8 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
 - 手元の測り（1/2、Windows の Chromium headless・SwiftShader、`bench3d.spec.ts` の `s=1`）：`frames=57 | median_ms=16.70 | p95_ms=16.80 | dropped=1`。ソフトウェアの描画なので表の判断には使わない
 - 牌の面の絵（S1）：寝かせて表の牌（河・副露・抜いた牌）の箱の上に、2D と同じ一枚絵（`@mj/render-2d` の `tileFaceSource()`：今の描き方の一番大きい段の縦向きの一枚絵と、牌の表記 → UV〔マスの 1 画素内側、下が 0〕の `atlasFaceUv`）の面を張る。材質は 1 つで、牌の名前ごとに UV の違う板を使い回す。横の牌は左に 90° 倒す（2D の横向きと同じ）。伏せた牌・立てた牌（他家の手牌）・見えない牌には張らず、その名前を一枚絵の口に聞かない。`render3D` が描くたびに `setFaces(tileFaceSource())`（同じ絵なら作り直さない）。`bench3d.html` も面を張って測る（`faces=0` で張らない）
 - 確かめ（S1）：`render-3d` の gl.test（面の名前が卓の状態の見える牌と同じ・伏せた牌と立てた牌に面がなく名前を聞かない・横の牌の向き・null で外す。面を張らない前の形では 3 本のうち 2 本落ちる）、`render-2d` の atlas-face-uv.test、`bench3d.spec.ts` の画素（SwiftShader で、面ありの赤い画素 443・面なし 0）
+- 中央の板の字（S2、Q-第三段階-3 の答え a：DOM の層）：3D の中央の板は寝かせた牌の厚みの高さの台（`FRAMES_3D.centerTop` ＝ `TILE.t`）。字は 2D と同じ中央の部品（`@mj/render-2d` の `paintCenter`：`centerEl` を `FIXED_2D.center` の大きさで作る）を、CSS の `matrix3d`（`@mj/render-3d` の `rectToQuad`・`homographyCss`）で台の上の面を写した四角（`anchors3d` の `center`）に重ねる。地と枠は 3D の台が描き、DOM の地は透明（DOM の地が手前の河の牌を隠さないように）。台の上の面の高さに字を置くので、手前の河の牌の上の面と字は重ならない。層の順は canvas → 中央の字 → 自分の手牌 → 重ねる表示。見本の頁 `fixed.html?view3d=1` で 3D の卓を描く（WebGL がなければ `data-view3d="none"` で 2D）
+- 確かめ（S2）：`center3d.spec.ts`（2 つの場面 × 3 つの席で、2D と同じ字〔局・残り・各席の風と点数〕が同じ順、字の四角が画面の中。中央の字の層がない前の形では 6 本とも落ちる）、`render-3d` の center.test（四隅と中の点が台の上の点と同じ所へ行く・画面の中・ただの長方形は拡大と移動）、render3d.test（台の上の面が同じ高さの河の枠・自分の手牌の DOM・重ねる表示の箱と重ならない。枠どうしの比べは足もとの四角）
 
 ## 11. 決めたこと（参考にした挙動の範囲で、Claude Code が決めた）
 - 三麻の空いた席：§3.3

@@ -78,14 +78,14 @@ export interface Scene3D {
   dispose(): void;
 }
 
-const flat = (f: Frame, pos: SeatPos, y: number, color: number, name: string, geo: THREE.BufferGeometry, mats: THREE.Material[]) => {
+const flat = (f: Frame, pos: SeatPos, y: number, color: number, name: string, geo: THREE.BufferGeometry, mats: THREE.Material[], thick = 0.02) => {
   const m = new THREE.MeshLambertMaterial({ color });
   mats.push(m);
   const mesh = new THREE.Mesh(geo, m);
   const c = toWorld(pos, (f.u0 + f.u1) / 2, (f.v0 + f.v1) / 2, y);
   mesh.position.set(c[0], c[1], c[2]);
   mesh.rotation.y = yawOf(pos);
-  mesh.scale.set(f.u1 - f.u0, 0.02, f.v1 - f.v0);
+  mesh.scale.set(f.u1 - f.u0, thick, f.v1 - f.v0);
   mesh.name = name;
   return mesh;
 };
@@ -113,7 +113,8 @@ export function buildScene(spec: CameraSpec = CAMERA_3D, screen: { w: number; h:
   table.scale.set(TABLE_HALF * 2, 0.1, TABLE_HALF * 2);
   table.name = "table";
   scene.add(table);
-  scene.add(flat(centerFrame(), "self", 0.01, COLORS_3D.plate, "center", box, mats));
+  // 中央の板は牌の厚みの高さの台（上の面が FRAMES_3D.centerTop）
+  scene.add(flat(centerFrame(), "self", FRAMES_3D.centerTop / 2, COLORS_3D.plate, "center", box, mats, FRAMES_3D.centerTop));
   const tileMat = mat(COLORS_3D.tile);
   const backMat = mat(COLORS_3D.back);
   const live = new Map<string, THREE.Mesh>();

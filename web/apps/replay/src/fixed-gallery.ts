@@ -3,10 +3,12 @@
 // ?view= 自分の席 0〜2（空く場所が 左・上・右 と変わる） ?scene= start・melds・kakan・ankan・daiminkan（SCENES） ?river= 河の枚数 ?own=0 で枠を出さない
 // ?nuki=N 北以外も抜く卓（フィーバー三麻）で、抜いた牌を N 枚（0〜8）にする ?rows=stream で、対戦だけの行の代わりに配信だけの行を出す
 // ?font=bundled 同梱の字体（@mj/fonts）を読み込んでから描く
+// ?view3d=1 3D の卓（@mj/render-3d の render3D、表は rows3d）で描く。WebGL が使えなければ data-view3d="none" で 2D（第三段階の S2 の確かめ）
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
 import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, nukiCellsNow, nukiTable, selfNukiTopUnder, tileEffectsEl, tilesNow, useTableRules } from "@mj/render-2d";
 import { type CueOptions, cuesBetween, tileSetOf } from "@mj/table-model";
 import { useBundledFont } from "@mj/fonts";
+import { type GL3D, mountGL, render3D, rows3d } from "@mj/render-3d";
 import { GAME_ROWS_2D, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, nukiRows, screenFit } from "@mj/table-overlay";
 
 const params = new URLSearchParams(location.search);
@@ -86,6 +88,18 @@ const options = (more: Partial<FixedOptions> = {}): FixedOptions => ({
   devMode: params.get("show") === "1", viewSeat, meta, showResult: !!view.result, showGameEnd: false, scale, ranks: { 0: "七段", 1: "八段", 2: "七段" }, selfNukiTop, ...more,
 });
 
+/** 3D の卓（?view3d=1）。WebGL が使えなければ null で 2D */
+const gl3d: { gl: GL3D; canvas: HTMLCanvasElement } | null = (() => {
+  if (params.get("view3d") !== "1") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1920;
+  canvas.height = 1080;
+  Object.assign(canvas.style, { position: "absolute", left: "0", top: "0", width: "1920px", height: "1080px" });
+  const gl = mountGL(canvas);
+  document.body.dataset.view3d = gl ? "3d" : "none";
+  return gl ? { gl, canvas } : null;
+})();
+
 function draw(more: Partial<FixedOptions> = {}): FixedScreen {
   const fit = screenFit(window.innerWidth, window.innerHeight);
   scale = fit.scale;
@@ -94,7 +108,7 @@ function draw(more: Partial<FixedOptions> = {}): FixedScreen {
     e.style.left = `${fit.left / scale}px`;
     e.style.top = `${fit.top / scale}px`;
   }
-  last = renderFixed(screen, view, options(more), rows);
+  last = gl3d ? render3D(screen, view, options(more), rows3d(rows), gl3d.gl, gl3d.canvas) : renderFixed(screen, view, options(more), rows);
   own.replaceChildren(
     ...(params.get("own") === "0" ? [] : rows.slice(SHARED_ROWS_2D.length)).map((r) => {
       const e = document.createElement("div");

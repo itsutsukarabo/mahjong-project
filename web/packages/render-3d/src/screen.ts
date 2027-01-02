@@ -2,9 +2,10 @@
 // §9.19-4 の "screen"）と、重ねる表示（paintOverlay。置き場所は 3D の表 rows3d と anchors3d の点）を重ねる。
 // 返すものは 2D の renderFixed と同じ形（FixedScreen）なので、画面の側のボタン・窓・フィーバーの重ね表示はそのまま使える
 import type { TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, paintOverlay, paintSelfHand, tileFaceSource } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, paintCenter, paintOverlay, paintSelfHand, tileFaceSource } from "@mj/render-2d";
 import { type PlaceRow, type Quad, placeOverlays, quadOf } from "@mj/table-overlay";
 import { makeCamera } from "./camera";
+import { centerCorners, homographyCss, rectToQuad } from "./center";
 import type { GL3D } from "./gl";
 import { type Layout3D, anchors3d, layoutTable } from "./layout";
 
@@ -39,6 +40,8 @@ export function render3D(container: HTMLElement, view: TableView, opts: FixedOpt
   if (canvas.parentElement !== container || container.firstElementChild !== canvas) {
     container.replaceChildren(canvas);
   }
+  // 中央の板の字（S2）：canvas のすぐ上（自分の手牌・重ねる表示より下）
+  const center = host(container, "fx-host-center3d");
   const self = host(container, "fx-host-self3d");
   const over = host(container, "fx-host-over");
   const layout = layoutTable(view, opts.viewSeat);
@@ -47,6 +50,9 @@ export function render3D(container: HTMLElement, view: TableView, opts: FixedOpt
   gl.draw(layout);
   paintSelfHand(self, view, opts);
   const anchors = anchors3d(layout, makeCamera(), (key) => domQuad(self, key, opts.scale ?? 1));
+  const size = paintCenter(center, view, opts);
+  Object.assign(center.style, { position: "absolute", left: "0", top: "0", width: `${size.w}px`, height: `${size.h}px`, transformOrigin: "0 0", pointerEvents: "none" });
+  center.style.transform = homographyCss(rectToQuad(size.w, size.h, ...centerCorners(anchors.center)));
   const placed = placeOverlays(anchors, rows);
   paintOverlay(over, view, placed.rects, opts);
   return { ...placed, anchors, layout };

@@ -6,7 +6,7 @@ import { placeKey } from "@mj/table-model";
 import { GAME_ROWS_2D, type Quad, SEAT_POSITIONS, type SeatPos, actionRows2D, placeOverlays, quadOf, screenFit } from "@mj/table-overlay";
 import { beforeAll, describe, expect, it } from "vitest";
 import init, { Replay } from "@mj/engine/wasm";
-import { CAMERA_3D, FRAMES_3D, GAME_ROWS_3D, type Layout3D, SHARED_ROWS_3D, TILE, type Tile3D, anchors3d, layoutTable, makeCamera, nukiFrame, riverFrame, stripFrame, toWorld, yawOf } from "../src/index";
+import { CAMERA_3D, FRAMES_3D, GAME_ROWS_3D, type Layout3D, SHARED_ROWS_3D, TILE, type Tile3D, anchors3d, centerFrame, frameQuad, layoutTable, makeCamera, nukiFrame, riverFrame, stripFrame, toWorld, yawOf } from "../src/index";
 import { onScreen, polysOverlap, rectRing, ring } from "./geometry";
 
 const cam = makeCamera();
@@ -21,7 +21,9 @@ function tableQuads(): [string, Quad][] {
       [`melds-${p}`, a.melds[p]],
     ]),
     ...SEAT_POSITIONS.map((p): [string, Quad] => [`river-${p}`, a.river[p]]),
-    ["center", a.center],
+    // 中央の板は足もと（卓の面）の四角で比べる。台の上の面（a.center、高さ FRAMES_3D.centerTop）は遠近で奥の河の足もとに掛かるが、
+    // それは 3D で台が手前にあるため（同じ高さの牌の上の面とは重ならない：下の確かめ）
+    ["center", frameQuad(cam, "self", centerFrame())],
   ];
 }
 
@@ -115,6 +117,11 @@ describe("the 3D table's frames and camera (D1a, the numbers are provisional)", 
     for (const [id, q] of qs) for (const s of [flat.hand.self, flat.drawn, flat.melds.self]) expect(polysOverlap(ring(q), ring(s)), id).toBe(false);
     // 卓の上の枠は、自分の手牌の帯の上の端より上
     for (const [id, q] of qs) for (const p of ring(q)) expect(p[1], id).toBeLessThan(FIXED_2D.hand.self.y);
+    // 中央の台の上の面（字の DOM の層、S2）：画面の中で、同じ高さ（寝かせた牌の上の面）の河の枠と重ならず、自分の手牌の DOM にも当たらない
+    expect(FRAMES_3D.centerTop).toBe(TILE.t);
+    expect(onScreen(ring(a.center))).toBe(true);
+    for (const p of SEAT_POSITIONS) expect(polysOverlap(ring(a.center), ring(frameQuad(cam, p, riverFrame(), TILE.t))), `center top × river-${p} top`).toBe(false);
+    for (const s of [flat.hand.self, flat.drawn, flat.melds.self]) expect(polysOverlap(ring(a.center), ring(s))).toBe(false);
   });
 
   it("places the overlay boxes of the 3D rows on the screen, pushed back nowhere, not on each other and not on the table", () => {
@@ -125,7 +132,7 @@ describe("the 3D table's frames and camera (D1a, the numbers are provisional)", 
     expect(boxes.length).toBe(SHARED_ROWS_3D.filter((r) => r.w > 0).length + GAME_ROWS_3D.length + 6);
     for (const [id, r] of boxes) expect(onScreen(rectRing(r)), id).toBe(true);
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(polysOverlap(rectRing(boxes[i]![1]), rectRing(boxes[j]![1])), `${boxes[i]![0]} × ${boxes[j]![0]}`).toBe(false);
-    for (const [id, r] of boxes) for (const [f, q] of tableQuads()) expect(polysOverlap(rectRing(r), ring(q)), `${id} × ${f}`).toBe(false);
+    for (const [id, r] of boxes) for (const [f, q] of [...tableQuads(), ["center-top", a.center] as [string, Quad]]) expect(polysOverlap(rectRing(r), ring(q)), `${id} × ${f}`).toBe(false);
     // 同じ id・同じ部品（表の形は 2D と同じで、ずらしだけ違う）
     expect(GAME_ROWS_3D.map((r) => [r.id, r.w, r.h])).toEqual(GAME_ROWS_2D.map((r) => [r.id, r.w, r.h]));
     // 大きな文字は河の真ん中、結果の窓は中央の板の真ん中

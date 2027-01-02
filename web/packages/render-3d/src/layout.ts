@@ -191,7 +191,8 @@ export function anchors3d(layout: Layout3D | null, cam: Camera = makeCamera(), d
     river: byPos((p) => frameQuad(cam, p, riverFrame())),
     melds: { ...byPos((p) => frameQuad(cam, p, nukiFrame())), self: flat.melds.self },
     drawn: flat.drawn,
-    center: frameQuad(cam, "self", centerFrame()),
+    // 中央の板の上の面（台の高さ。字の DOM の層と結果の窓の点：S2）
+    center: frameQuad(cam, "self", centerFrame(), FRAMES_3D.centerTop),
     tile(key) {
       const t = byId.get(key);
       if (t) return tileQuad(cam, t);

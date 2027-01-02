@@ -244,6 +244,21 @@ export function paintSelfHand(host: HTMLElement, view: TableView, opts: FixedOpt
   host.replaceChildren(front);
 }
 
+/**
+ * 中央の板だけを描く（host の中身を置き換える。3D の卓の DOM の層：第三段階の S2）。2D の paintTable と同じ centerEl を、
+ * FIXED_2D.center の大きさ（左上が 0,0）で作る。3D の側が、この大きさの四角を板を写した四角へ変形して重ねる
+ */
+export function paintCenter(host: HTMLElement, view: TableView, opts: Pick<FixedOptions, "viewSeat">): { w: number; h: number } {
+  const c = FIXED_2D.center;
+  const e = el("div", "fx fx-center3d");
+  e.dataset.part = "board";
+  e.style.width = `${c.w}px`;
+  e.style.height = `${c.h}px`;
+  e.append(centerEl(view, { cx: c.w / 2, cy: c.h / 2, centerW: c.w, centerH: c.h }, opts.viewSeat, turnSeat(view), "dora", "four"));
+  host.replaceChildren(e);
+  return { w: c.w, h: c.h };
+}
+
 /** 今描いている牌の四角（1920×1080 の座標）。host は 1920×1080 の画面の左上に置く */
 function tileQuad(host: HTMLElement, key: string, scale: number): Quad | null {
   const e = host.querySelector<HTMLElement>(`[data-key="${key}"]`);
