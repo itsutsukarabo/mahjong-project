@@ -138,6 +138,9 @@ pub fn event_body(e: &Event) -> Value {
             }
             o
         }
+        Event::Yokoku { actor, pai, seen } => {
+            json!({"type": "yokoku", "actor": actor, "pai": pai.to_string(), "seen": seen})
+        }
         Event::Dahai {
             actor,
             pai,

@@ -1660,3 +1660,18 @@ tests = ["mj-core::with_the_key_on_a_furiten_hand_can_still_win_by_tsumo"]
 key = "calls.furiten_tsumo"
 value = "false"
 tests = ["mj-core::a_discard_furiten_hand_cannot_win_by_tsumo"]
+
+[[case]]
+key = "speed.enabled"
+value = "true"
+tests = ["mj-core::example_1_one_holder_on_dead_wall_constant", "mj-core::example_2_daiminkan_on_dead_wall_constant", "mj-core::example_3_two_holders_on_dead_wall_constant", "mj-core::example_4_daiminkan_and_the_kan_dora_column_on_fixed_rinshan", "mj-core::a_late_ron_is_rejected_and_is_a_missed_win", "mj-core::random_submission_orders_play_through"]
+
+[[case]]
+key = "speed.enabled"
+value = "false"
+tests = ["mj-core::the_same_table_without_the_mode_makes_no_yokoku", "mj-core::speed_keys_default_off_and_validate_the_delay"]
+
+[[case]]
+key = "speed.draw_delay_ms"
+value = "*"
+tests = ["mj-core::speed_keys_default_off_and_validate_the_delay"]

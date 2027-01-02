@@ -101,7 +101,8 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("tiles.set", []),
               # 2027-01-01：新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1）
               ("alice.on_riichi", "none"), ("alice.on_closed", "none"), ("alice.on_open", "none"),
-              ("alice.hit_chips", 1)]
+              ("alice.hit_chips", 1),
+              ("speed.enabled", False), ("speed.draw_delay_ms", 200)]
 
 
 def tile_multiset(rules):

@@ -98,6 +98,8 @@ fn walk(rules: &Rules, events: &[Event]) -> Walk {
     let mut turn_rinshan = false;
     let mut kita_draw = false;
     let mut scene = Scene::None;
+    // スピードアップモードの予告牌を持つ席（その席の次の通常のツモは山から引かない。牌は取り置いた時に山から外れている）
+    let mut yokoku: Vec<bool> = Vec::new();
     let break_all = |ps: &mut Vec<SeatFacts>| ps.iter_mut().for_each(|p| p.ippatsu = false);
     for e in events {
         // 加槓・北抜きが通った（ロンされなかった）
@@ -126,10 +128,14 @@ fn walk(rules: &Rules, events: &[Event]) -> Walk {
                 turn_rinshan = false;
                 kita_draw = false;
                 scene = Scene::None;
+                yokoku = vec![false; usize::from(n)];
             }
             Event::Tsumo { actor, rinshan, .. } => {
                 ps[usize::from(*actor)].drew = true;
-                wall.draw(*rinshan);
+                let from_yokoku = !*rinshan && std::mem::take(&mut yokoku[usize::from(*actor)]);
+                if !from_yokoku {
+                    wall.draw(*rinshan);
+                }
                 // 嶺上の扱い：通常のツモは違う。北抜きの補充は `kita.replacement_draw`、槓の嶺上牌はいつも
                 turn_rinshan = *rinshan
                     && (!std::mem::take(&mut kita_draw)
@@ -167,6 +173,15 @@ fn walk(rules: &Rules, events: &[Event]) -> Walk {
                 };
             }
             Event::ReachAccepted { fever: f, .. } => fever |= f.is_some(),
+            Event::Yokoku { actor, seen, .. } => {
+                // もうツモった牌なら手から外れ（山はツモの時に減った）、まだなら山の次の牌を取り置く
+                if *seen {
+                    ps[usize::from(*actor)].drew = false;
+                } else {
+                    wall.draw(false);
+                }
+                yokoku[usize::from(*actor)] = true;
+            }
             Event::Chi {
                 actor, target, pai, ..
             }

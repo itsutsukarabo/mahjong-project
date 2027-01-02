@@ -60,6 +60,7 @@ fn types(k: &Kyoku) -> Vec<&'static str> {
             Event::KyokuStart(_) => "kyoku_start",
             Event::Tsumo { .. } => "tsumo",
             Event::Dahai { .. } => "dahai",
+            Event::Yokoku { .. } => "yokoku",
             Event::Reach { .. } => "reach",
             Event::ReachAccepted { .. } => "reach_accepted",
             Event::Chi { .. } => "chi",

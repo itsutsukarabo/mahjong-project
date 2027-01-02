@@ -19,6 +19,13 @@ pub enum Event {
         pai: Tile,
         tsumogiri: bool,
     },
+    /// スピードアップモードの予告牌の取り置き（`speed.enabled` の卓だけ。牌譜の行 `yokoku`）：鳴きが通って飛ばされた `actor` の次のツモの牌。
+    /// `seen` ならその人がもうツモって見ていた牌（その前の `Tsumo` の牌が手から外れる）、そうでなければ山の次の牌
+    Yokoku {
+        actor: u8,
+        pai: Tile,
+        seen: bool,
+    },
     Reach {
         actor: u8,
         /// この宣言がフィーバーになる立直のとき `Some(ダブルか)`（牌譜の `reach.fever`、LOG_FORMAT §4.7）。宣言牌がロンされたら、フィーバーには入らない

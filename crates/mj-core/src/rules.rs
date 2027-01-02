@@ -70,6 +70,9 @@ pub struct Rules {
     /// 2026-12-12 に足した（D-168）。区画ごと足したので、ない牌譜は持ち時間なしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
     pub time: TimeRules,
+    /// 2027-01-02 に足した（スピードアップモード）。区画ごと足したので、ない牌譜はモードなしとして読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub speed: SpeedRules,
 }
 
 /// A. 対局の形
@@ -812,6 +815,9 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("alice.on_closed", "\"none\""),
     ("alice.on_open", "\"none\""),
     ("alice.hit_chips", "1"),
+    // 2027-01-02：スピードアップモード（今のプリセットはどれも切ってあり、既定の 200）
+    ("speed.enabled", "false"),
+    ("speed.draw_delay_ms", "200"),
 ];
 
 rule_enum! {
@@ -1245,6 +1251,26 @@ rule_enum! {
     AliceFallStart {
         RainbowCount = "rainbow_count" => "転落カウントの初期値は、和了した手牌（暗槓・抜きドラ・和了牌を含む）の虹 7 の枚数",
         Zero = "zero" => "転落カウントの初期値は 0（1 度外れたら終わり）",
+    }
+}
+
+/// スピードアップモード（鳴き・ロンの返事を待たずに次の人がツモる。2027-01-02、オーナーの答え Q-フィーバー-31）。
+/// エンジンは時刻を持たず、`enabled` の卓だけ [`crate::kyoku::Kyoku::submit`] で受け付けた順に進める。時刻（`draw_delay_ms` など）は局を進める側が数える
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SpeedRules {
+    pub enabled: bool,
+    /// 打牌から次の人にツモらせるまで（ミリ秒、0〜5000、10 きざみ）。局を進める側だけが読む
+    pub draw_delay_ms: u32,
+}
+
+impl Default for SpeedRules {
+    /// 足す前の動作（モードなし）。`draw_delay_ms` はモードの既定の 0.2 秒
+    fn default() -> Self {
+        SpeedRules {
+            enabled: false,
+            draw_delay_ms: 200,
+        }
     }
 }
 
@@ -1916,6 +1942,13 @@ impl Rules {
             errs.push(
                 &["time.enabled", "time.per_action", "time.reserve"],
                 "time.per_action or time.reserve must be > 0 with time.enabled".into(),
+            );
+        }
+        // スピードアップモードの打牌から次のツモまで（モードを切っていても、値の範囲は断る）
+        if self.speed.draw_delay_ms > 5000 || !self.speed.draw_delay_ms.is_multiple_of(10) {
+            errs.push(
+                &["speed.draw_delay_ms"],
+                "speed.draw_delay_ms must be 0..=5000 in steps of 10".into(),
             );
         }
         // 聴牌料は、聴牌者・ノーテン者が何人でも等分できること

@@ -18,8 +18,8 @@
 use crate::action::Action;
 use crate::event::Event;
 use crate::kyoku::{
-    Decision, EngineError, Kyoku, KyokuOutcome, KyokuSetup, exhaustive_continuation,
-    hora_continuation,
+    Decision, EngineError, Kyoku, KyokuOutcome, KyokuSetup, Rejected, Submit,
+    exhaustive_continuation, hora_continuation,
 };
 use crate::rules::*;
 use crate::wall::{Wall, WallSpec, generate_wall};
@@ -483,6 +483,27 @@ impl Game {
         self.current.step(actions)?;
         self.settle_done_kyoku();
         Ok(())
+    }
+
+    /// スピードアップモードの受け付け（[`Kyoku::submit`]）。`kyoku` は申し出の局の番号（`kyoku_idx`。窓の番号は局ごとに 0 から
+    /// なので、前の局への遅れた申し出を今の局の窓と取り違えない）。局が終わったら次の局へ進む
+    pub fn submit(&mut self, kyoku: u64, s: Submit) -> Result<(), Rejected> {
+        if self.end.is_some() || kyoku != self.kyoku_idx {
+            return Err(if kyoku < self.kyoku_idx || self.end.is_some() {
+                Rejected::Late
+            } else {
+                Rejected::NotAChoice
+            });
+        }
+        self.recent.clear();
+        self.current.submit(s)?;
+        self.settle_done_kyoku();
+        Ok(())
+    }
+
+    /// 今の局の番号（`kyoku_idx`。スピードアップモードの申し出に付ける）
+    pub fn kyoku_idx(&self) -> u64 {
+        self.kyoku_idx
     }
 
     /// 局が終わっていれば、次の局を始めるか終局する（判断ポイントのある局まで）。

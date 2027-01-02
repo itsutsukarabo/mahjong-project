@@ -31,11 +31,14 @@ pub use facts::{SeenFacts, seen_facts, seen_win_situation};
 pub use fever_outlook::FeverOutlook;
 // 観測の新しい版（OBS_V2_PLAN）のための計算。analysis の横に足した（今の関数は変えない）
 mod outlook;
+// スピードアップモード（`speed.enabled` の卓だけ。受け付けた順に 1 つずつ進める口 `Kyoku::submit`）
+mod speed;
 pub use outlook::{
     DealIn, PonYakuLook, RANK_STATS, RankStats, ReversalTable, STEP_BASES, STEP_NONE, SkipKind,
     TableView, UraStats, WIN_WAYS, WinNow, WinSituation, YAKU_DIST, YAKU_DIST_NAMES,
     YAKU_IMPOSSIBLE, YakuNow, han_step, han_step_of, han_step_of_step, limit_class, reversal_table,
 };
+pub use speed::{Rejected, SpeedDecision, Submit};
 
 const NORTH: usize = 30;
 
@@ -255,6 +258,8 @@ struct Player {
     /// 替えた牌は手の形からは外れるが、その牌のほかの効果（ドラ・祝儀・転落など）はどの場合も効く（オーナー 2026-12-31 の A）ので、
     /// 効果を数える牌（[`Kyoku::win_effect_tiles`]）と新しいアリスの転落の数えにだけ入れる。ほかの時と今の形の卓は、いつも None
     auto_tsumo_from: Option<Tile>,
+    /// スピードアップモードの予告牌（鳴きで飛ばされた時に取り置いた、次の通常のツモの牌。1 人 1 枚まで）。今の卓ではいつも None
+    yokoku: Option<Tile>,
 }
 
 impl Player {
@@ -280,6 +285,7 @@ impl Player {
             pao: Vec::new(),
             declared_noten: false,
             auto_tsumo_from: None,
+            yokoku: None,
         };
         for t in hand {
             p.add(*t);
@@ -611,6 +617,8 @@ pub struct Kyoku {
     fever: Option<Fever>,
     chip_deltas: Vec<i32>,
     chip_items: Vec<ChipItem>,
+    /// スピードアップモードの打牌の窓と受け付けた答え（今の卓ではいつも空）
+    spd: speed::State,
 }
 
 impl Kyoku {
@@ -679,6 +687,7 @@ impl Kyoku {
             fever: None,
             chip_deltas: vec![0; usize::from(n)],
             chip_items: Vec::new(),
+            spd: speed::State::default(),
             rules,
         };
         k.events.push(Event::KyokuStart(Box::new(KyokuStart {
@@ -861,6 +870,11 @@ impl Kyoku {
         if self.decisions.is_empty() {
             return Err(EngineError("no decision is pending".into()));
         }
+        if self.spd.in_window() {
+            return Err(EngineError(
+                "a speed-mode discard window is open: use Kyoku::submit".into(),
+            ));
+        }
         for d in &self.decisions {
             let mine: Vec<&Action> = actions
                 .iter()
@@ -920,6 +934,19 @@ impl Kyoku {
                 self.decisions.clear();
                 return;
             }
+            // スピードアップモードの打牌は、窓を開いて受け付けを待つ（次の人のツモは `Submit::DrawOpen` の後）
+            if self.rules.speed.enabled
+                && matches!(
+                    self.phase,
+                    Phase::Respond {
+                        kind: RespondKind::Discard,
+                        ..
+                    }
+                )
+            {
+                self.speed_open();
+                return;
+            }
             self.options = self.compute_options();
             self.decisions = self
                 .options
@@ -974,6 +1001,13 @@ impl Kyoku {
 
     fn can_rinshan(&self) -> bool {
         self.live() > 0 && self.rinshan_left()
+    }
+
+    /// `s` の次の席が予告牌を持っていない（スピードアップモード。今の卓ではいつも true）
+    fn next_has_no_yokoku(&self, s: u8) -> bool {
+        self.players[usize::from(self.next_seat(s))]
+            .yokoku
+            .is_none()
     }
 
     /// 嶺上牌をまだ引けるか（回数の上限 `wall.rinshan_max`。`fixed_rinshan` は嶺上牌の別の列の残りも）
@@ -1041,6 +1075,9 @@ impl Kyoku {
             self.back -= 1;
             self.rinshan_draws += 1;
             self.pile[self.back]
+        } else if let Some(t) = self.players[usize::from(seat)].yokoku.take() {
+            // スピードアップモードの予告牌（取り置いた時に山から外れている）
+            t
         } else {
             let t = self.pile[self.front];
             self.front += 1;
@@ -1257,7 +1294,7 @@ impl Kyoku {
     fn situation_for(
         &self,
         p: &Player,
-        _seat: u8,
+        seat: u8,
         tsumo: bool,
         rinshan: bool,
         chankan: bool,
@@ -1266,7 +1303,8 @@ impl Kyoku {
         WinSituation {
             haitei: tsumo
                 && self.live() == 0
-                && (!rinshan || self.rules.wall.haitei_on_last_rinshan),
+                && (!rinshan || self.rules.wall.haitei_on_last_rinshan)
+                && self.next_has_no_yokoku(seat),
             houtei,
             rinshan,
             chankan,
@@ -1865,6 +1903,10 @@ impl Kyoku {
         let ki = k.index();
         // フィーバーになる立直の宣言牌は、ポン・大明槓・チーできない（ロンはできる。Q-A27 の B）
         let fever_declaration = riichi_pending && self.fever_trigger(actor, None).is_some();
+        // スピードアップモードの並べて進める打牌（鳴くと次の人に予告牌を取り置く）
+        let speed_parallel = rules.speed.enabled
+            && kind == RespondKind::Discard
+            && self.speed_parallel(actor, riichi_pending, houtei);
         for off in 1..self.n {
             let s = (actor + off) % self.n;
             // フィーバーの後、フィーバーの人でない席は応じない（ロン・鳴きなし。Q-A10）
@@ -1918,7 +1960,8 @@ impl Kyoku {
                 && !fever_declaration
                 && p.riichi.is_none()
                 && (!houtei || rules.calls.haitei_call)
-                && (self.live() > 0 || rules.calls.haitei_call)
+                // スピードアップモードでは「河底の打牌」（上の行）だけで見る（山の残り 0 でも、次の人が予告牌を持てば河底でない）
+                && (rules.speed.enabled || self.live() > 0 || rules.calls.haitei_call)
             {
                 let n = p.c[ki];
                 // 捨てられた抜きドラの牌のポン・大明槓（`kita.pon_north`・`kita.daiminkan_north`）
@@ -1936,8 +1979,18 @@ impl Kyoku {
                 if can_daiminkan
                     && n >= 3
                     && self.kan_total() < 4
-                    && self.can_rinshan()
-                    && self.kan_column_ok()
+                    // 予告牌を取り置くなら、嶺上・カンドラの列は取り置いた後の山の残りで見る（Q-速-4 の 2 の答え a）
+                    && if speed_parallel && self.speed_reserves(actor, s, true) {
+                        let live = self.live() - 1;
+                        live > 0
+                            && self.rinshan_left()
+                            && (!self.fixed_rinshan()
+                                || live >= 2
+                                || rules.wall.kan_dora_column_drawn
+                                    == KanDoraColumnDrawn::KanWithoutDora)
+                    } else {
+                        self.can_rinshan() && self.kan_column_ok()
+                    }
                 {
                     opts.push(Action::Daiminkan);
                 }
@@ -2111,7 +2164,8 @@ impl Kyoku {
             self.players[usize::from(actor)].riichi = Some(kind);
             self.emit(Event::Reach { actor, fever });
         }
-        let houtei = self.live() == 0;
+        // 河底：山の残り 0 で、次にツモる人が予告牌を持っていない（今の卓では予告牌はない）
+        let houtei = self.live() == 0 && self.next_has_no_yokoku(actor);
         {
             let p = &mut self.players[usize::from(actor)];
             // 一発は立直の宣言から、次の自分の打牌まで
@@ -2485,7 +2539,7 @@ impl Kyoku {
                     self.apply_call(s, actor, tile, a);
                     return;
                 }
-                if self.live() == 0 {
+                if self.live() == 0 && self.next_has_no_yokoku(actor) {
                     self.exhaustive();
                     return;
                 }

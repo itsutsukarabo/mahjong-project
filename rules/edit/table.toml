@@ -21,6 +21,9 @@ order = ["tenhou-sanma", "fever-sanma", "tenhou-yonma"]
 hidden = [
   # 牌の設定の行の列。段 3 まで出し方の表に出さない（Q-対戦-8 の 1a）
   "tiles.set",
+  # スピードアップモード（2027-01-02、Q-フィーバー-31）。対戦が「対局の進め方」のまとまりに出すまで出さない（SPEEDUP の対戦の設計）
+  "speed.enabled",
+  "speed.draw_delay_ms",
   # 点数の方式 han_linear とその点・1 翻の昇格
   "points.scoring",
   "points.ron_per_han",

@@ -188,6 +188,8 @@ hidden = [
   "time.per_action",
   "time.reserve",
   "calls.furiten_tsumo",
+  "speed.enabled",
+  "speed.draw_delay_ms",
 ]
 
 [tenhou-sanma]
@@ -378,6 +380,8 @@ hidden = [
   "fever.auto_kan_kita",
   "pocchi.auto_tsumo_after_riichi",
   "pocchi.win_tile",
+  "speed.enabled",
+  "speed.draw_delay_ms",
 ]
 
 [tenhou-yonma]
@@ -568,4 +572,6 @@ hidden = [
   "fever.auto_kan_kita",
   "pocchi.auto_tsumo_after_riichi",
   "pocchi.win_tile",
+  "speed.enabled",
+  "speed.draw_delay_ms",
 ]

@@ -154,6 +154,10 @@ pub const SECTIONS: &[Section] = &[
         prefix: "time",
         title: "J. 持ち時間（`time`、D-168）",
     },
+    Section {
+        prefix: "speed",
+        title: "K. スピードアップモード（`speed`、2027-01-02）",
+    },
 ];
 
 const fn b(on: &'static str, off: &'static str) -> Kind {
@@ -2111,6 +2115,28 @@ pub const CATALOG: &[Item] = &[
             "kita.furiten",
         ],
         play: true,
+    },
+    // ---- スピードアップモード（2027-01-02、オーナーの答え Q-フィーバー-31）。末尾に置く（観測の rules_ext の並びを変えない）
+    Item {
+        key: "speed.enabled",
+        title: "スピードアップモード",
+        kind: b(
+            "鳴き・ロンの返事を待たずに、打牌から `speed.draw_delay_ms` たつと次の人がツモる。ほかの人の鳴き・ロンは、次の人が打つまで受け付ける（遅れたロンは見逃し）。鳴きが通ると、次の人がもうツモった牌（まだなら山の次の牌）は予告牌になり、その人の次のツモで引く",
+            "今のまま（全員の返事がそろってから次の人がツモる）",
+        ),
+        desc: "並べて進めるのは、通っても何も起きない打牌だけ（立直の宣言牌・後めくりのカンドラが残る打牌・通ると途中流局になる打牌・河底の打牌、加槓・暗槓・北抜きへの応答は今と同じ順）。エンジンは時刻を持たず、局を進める側が受け付けた順に `Kyoku::submit` で渡す。オンの卓の牌譜は行 `yokoku` と `tsumo.yokoku` を持つ（LOG_FORMAT）。観測には入れず、オンの卓では学んだ AI を外す（mj-features の `NOT_OBSERVED`）。2027-01-02 に足した。足す前の動作は `false`",
+        default: "false",
+        related: &["speed.draw_delay_ms"],
+        play: true,
+    },
+    Item {
+        key: "speed.draw_delay_ms",
+        title: "打牌から次のツモまで（ミリ秒）",
+        kind: int(0, 5000, "ミリ秒"),
+        desc: "スピードアップモードで、打牌が画面に見えてから次の人にツモらせるまで。10 きざみ（validate が断る）。数えるのは局を進める側で、エンジンは読まない。`speed.enabled = false` の間は読まない。2027-01-02 に足した。足す前の動作は `200`",
+        default: "200",
+        related: &["speed.enabled"],
+        play: false,
     },
 ];
 

@@ -791,6 +791,13 @@ pub const RELATIONS: &[Relation] = {
             "time.per_action or time.reserve must be > 0 with time.enabled",
             Repair,
         ),
+        // スピードアップモードの打牌から次のツモまで（2027-01-02、Q-フィーバー-31）。キーはまだ詳細設定に出さない（rules/edit/table.toml の hidden）
+        rel(
+            "R23",
+            "speed.draw_delay_ms",
+            "speed.draw_delay_ms must be 0..=5000 in steps of 10",
+            NotReachable,
+        ),
         rel(
             "R22",
             "points.noten_penalty_total+table.num_players",
