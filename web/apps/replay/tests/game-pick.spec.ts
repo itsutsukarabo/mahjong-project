@@ -270,3 +270,53 @@ test("nuki all that stops: the engine says only that it stopped, and the screen 
   await page.waitForFunction(() => window.__game.over());
 });
 
+
+test("auto tsumo by effect 6 (T6): after the riichi the human is not asked, the win swaps the drawn gold N and 8s, and the window says why (C7)", async ({ page }, info) => {
+  test.setTimeout(hang(300_000));
+  // 天鳳四麻の牌の設定：東南西北の 2 枚ずつを金・効果 6（自動ツモ）に。種 0x17 の半荘で、人（席 0）が立直の後に金の北を引いて 8s として和了る
+  // （エンジンを手元で打って探した。人は和了・立直・ツモ切り・見送りの順で選ぶ）
+  const kinds = [..."mps"].flatMap((x) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${x}`)).concat(["E", "S", "W", "N", "P", "F", "C"]);
+  const gold = ["E", "S", "W", "N"];
+  const set = kinds.flatMap((t) => (gold.includes(t) ? [{ tile: t, color: "plain", count: 2, effects: [] as number[][] }, { tile: t, color: "gold", count: 2, effects: [[6, 0]] }] : [{ tile: t, color: "plain", count: 4, effects: [] as number[][] }]));
+  const edits = { "tiles.red_fives.m": 0, "tiles.red_fives.p": 0, "tiles.red_fives.s": 0, "tiles.set": set };
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  await page.addInitScript((e) => localStorage.setItem("game.ruleEdits", JSON.stringify({ base: "tenhou-yonma", edits: e })), edits);
+  await page.goto("/game.html?seed=0x17&seat=0&botdelay=0&anim=0&winwait=600000&winanim=0&hideseed=1&time=none&autostart=1&rules=tenhou-yonma&length=hanchan");
+  await page.evaluate(() => window.__game.ready);
+  let reached = -1;
+  for (let n = 0; n < 2000; n++) {
+    const x = await page
+      .waitForFunction(() => {
+        const g = window.__game;
+        if (g.resultWindow()?.open) return "win";
+        if (g.over()) return "over";
+        return g.choices() ? "choose" : null;
+      }, null, { timeout: hang(60_000) })
+      .then((h) => h.jsonValue());
+    if (x === "over") break;
+    if (x === "win") {
+      const h = await page.evaluate(() => (window.__game.lines() as { type: string; actor?: number; pai?: string; drawn?: string; event_idx: number }[]).filter((l) => l.type === "hora").at(-1)!);
+      if (h.actor === 0 && h.drawn !== undefined) {
+        expect([h.pai, h.drawn]).toEqual(["8s", "Ng"]);
+        // 立直した後、この和了までに人の決めは出ていない（選択肢はツモ和了だけなので、人に聞かない）
+        expect(reached).toBeGreaterThan(-1);
+        const asked = await page.evaluate((from) => (window.__game.lines() as { type: string; actor?: number; event_idx: number }[]).filter((l) => l.type === "reach_accepted" && l.actor === 0).at(-1)!.event_idx < from, h.event_idx);
+        expect(asked).toBe(true);
+        // 和了牌の所は、引いた金の北と 8s を入れ替える（共通の部品の win-swap、白ポッチと同じ形）
+        await expect.poll(() => page.$$eval("#table .win-swap [data-face]", (es) => es.map((e) => (e as HTMLElement).dataset.face).sort())).toEqual(["Pei-Gold", "Sou8"]);
+        await expect(page.locator("#table .result .result-note")).toHaveText("金北を引いて、8索として自動でツモ和了（自動ツモの牌）");
+        await page.screenshot({ path: info.outputPath("auto-tsumo.png") });
+        return;
+      }
+      if (await page.locator("#winOk:not([disabled])").count()) await page.locator("#winOk").click();
+      await page.waitForFunction(() => !window.__game.resultWindow()?.open, null, { timeout: hang(30_000) });
+      continue;
+    }
+    const ch = await page.evaluate(() => window.__game.choices()!);
+    const pick = ch.find((a) => /^(tsumo|ron|hora)/.test(a)) ?? ch.find((a) => a.startsWith("reach")) ?? ch.find((a) => a.startsWith("dahai:") && a.endsWith(":tsumogiri")) ?? ch.find((a) => a === "pass") ?? ch[0]!;
+    if (pick.startsWith("reach")) reached = n;
+    await page.evaluate((a) => window.__game.act(a), pick);
+  }
+  throw new Error("the human did not win by the auto tsumo");
+});

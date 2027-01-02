@@ -19,7 +19,7 @@ import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import { CSV_BAD_CODE, csvFile, decodeCsv, tilesSection } from "./tiles-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, tilesNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
-import { type DrawnUse, type LogRules, cuesBetween, endChips } from "@mj/table-model";
+import { type DrawnUse, type LogRules, cuesBetween, endChips, tileLabelOf } from "@mj/table-model";
 import type { GameAuto } from "@mj/engine/auto";
 import { placeOverlays, type Rect, screenFit } from "@mj/table-overlay";
 import { actionRects, fitScreen, gameRows, minFontPx, overPickedRect, placeAtRect, screenName, topButtons, useView3d, windowSize } from "./layout";
@@ -589,6 +589,21 @@ function markTotals(host: HTMLElement): void {
   if (mid && !mid.querySelector(".center-total")) mid.append(Object.assign(document.createElement("div"), { className: "center-remain center-total", textContent: "点は通算" }));
 }
 
+/** 結果の窓の下の行の字を「・」でつなぐ（どちらもなければ undefined：今までと同じ DOM） */
+const joinNotes = (...xs: (string | undefined)[]): string | undefined => xs.filter((x) => x !== undefined).join("・") || undefined;
+
+/**
+ * 牌の設定の卓の自動ツモ（効果 6、T6 の 44f704f7。CUSTOM_TILES_PLAN §7）の和了の窓に出す説明：引いた牌（hora.drawn）と和了牌（pai）が違う時。
+ * 牌の設定の卓では白ポッチのキー（pocchi.*）を読まず、フィーバーもないので、drawn が pai と違うのは効果 6 の牌の時だけ（LOG_FORMAT §4.7 の hora.drawn）
+ */
+function autoTsumoNote(v: TableView): string | undefined {
+  const set = (lines[0] as { rules?: { tiles?: { set?: unknown[] } } } | undefined)?.rules?.tiles?.set;
+  if (!set?.length) return undefined;
+  const h = lines.find((l) => l.type === "hora" && l.kyoku_idx === v.kyoku_idx && l.event_idx === v.event_idx) as { pai: string; drawn?: string } | undefined;
+  if (!h?.drawn || h.drawn === h.pai) return undefined;
+  return `${tileLabelOf(h.drawn, { colors: true })}を引いて、${tileLabelOf(h.pai, { colors: true })}として自動でツモ和了（自動ツモの牌）`;
+}
+
 /** 画面に出す名前にした卓の状態 */
 const named = (v: TableView): TableView => ({ ...v, seats: v.seats.map((s) => ({ ...s, name: screenName(s.name) })) });
 
@@ -625,7 +640,7 @@ function draw(animate: boolean): void {
       showResult,
       // 窓の演出（裏ドラ・アリス・点。共通の部品の ResultShow、時間割は @mj/table-model の式。GAME_FRIEND_FLOW §7.1）。「牌の動き」を切ると全部を最初から
       resultStage: stage,
-      resultNote: online && showResult && win?.ok && win.pressed ? "ほかの人を待っています" : undefined,
+      resultNote: joinNotes(online && showResult && win?.ok && win.pressed ? "ほかの人を待っています" : undefined, showResult ? autoTsumoNote(v) : undefined),
       // 祝儀（GAME_PROTOCOL §5.8 第30版、S1-h A1）：局の最後の窓は、同じ update の kyoku_end の卓の祝儀を出す（牌譜の再生と同じ endChips）。
       // 局の途中の和了の窓（フィーバーで局が続く・同時のロンの 1 人目）は、まだ kyoku_end が届いていないので出さない
       resultChips: showResult ? endChips(states, shown) : null,
