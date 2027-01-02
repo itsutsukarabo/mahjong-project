@@ -1054,6 +1054,43 @@ impl Session {
 
     /// 人の席 `seat` の [`Session::update`]。ほかの人の席に判断があるかは、どこにも入れない
     pub fn update_of(&self, seat: u8, from: usize, to: Option<usize>) -> Result<Value, String> {
+        let (mut out, states) = self.update_parts(seat, from, to)?;
+        out["states"] = serde_json::to_value(&states).map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    /// [`Session::update_of`] の JSON の文字（画面へ送る形。バイトも同じ）。卓の状態の列は値の木（`Value`）を通さず、じかに文字にする：
+    /// 戻った人への全部の行（`from` 0）では状態が半荘で 800 個を超え、木と文字を同時に持つと WASM のメモリが 100 MiB を超えて、
+    /// 一度増えると縮まない（フィーバーの測り 2027-01-02 17:07、対戦の測り：天鳳四麻の半荘で 9.6 → 103.6 MiB）
+    pub fn update_json_of(
+        &self,
+        seat: u8,
+        from: usize,
+        to: Option<usize>,
+    ) -> Result<String, String> {
+        // 印の字（NUL を含む。牌譜・卓の状態の字には出ない）を状態の欄に置いて文字にし、その 1 か所を状態の列の文字に替える
+        const MARK: &str = r"\u0000states\u0000";
+        let (mut out, states) = self.update_parts(seat, from, to)?;
+        out["states"] = Value::String("\0states\0".into());
+        let text = out.to_string();
+        let at = text
+            .find(&format!("\"{MARK}\""))
+            .ok_or("the states mark is not in the update")?;
+        let states = serde_json::to_string(&states).map_err(|e| e.to_string())?;
+        let mut json = String::with_capacity(text.len() + states.len());
+        json.push_str(&text[..at]);
+        json.push_str(&states);
+        json.push_str(&text[at + MARK.len() + 2..]);
+        Ok(json)
+    }
+
+    /// [`Session::update_of`] の、卓の状態の欄のない値と、卓の状態の列（欄の並びは `states` の所だけ空けて同じ）
+    fn update_parts(
+        &self,
+        seat: u8,
+        from: usize,
+        to: Option<usize>,
+    ) -> Result<(Value, Vec<mj_log::view::TableView>), String> {
         let me = self.human(seat)?;
         let all = self.seat_lines(seat)?;
         let to = to.unwrap_or(all.len());
@@ -1100,7 +1137,6 @@ impl Session {
                     .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
             );
         }
-        let states = serde_json::to_value(&new_states).map_err(|e| e.to_string())?;
         let human = if last && me.nuki.is_none() {
             self.choices_of(seat)
         } else {
@@ -1115,7 +1151,8 @@ impl Session {
         let mut out = json!({
             "from": from,
             "events": new_lines,
-            "states": states,
+            // 欄の並びを前と同じにするため、先に場所だけ取る（中身は update_of・update_json_of が入れる）
+            "states": Value::Null,
             "uses": new_uses,
             "nuki_stopped": human.is_some() && me.nuki_stopped,
             // 人の判断の番号（選択肢があるときだけ。`act` に付けて返すと、遅れて届いた行動が次の判断に当たらない）
@@ -1131,7 +1168,7 @@ impl Session {
                 out["fever_reaches"] = f;
             }
         }
-        Ok(out)
+        Ok((out, new_states))
     }
 
     /// 全情報版の牌譜（JSONL）。対局が終わってからだけ（途中で渡すと牌山・他家の手牌が見えてしまう）

@@ -88,8 +88,9 @@ impl GameSession {
 
     /// 席視点版の牌譜の `from` 行目から `to` 行目の手前まで（省略すると全部）の差分（GAME_PROTOCOL §5 の update）の JSON
     pub fn update(&self, from: usize, to: Option<usize>) -> Result<String, JsError> {
-        let v = self.inner.update(from, to).map_err(|e| JsError::new(&e))?;
-        Ok(v.to_string())
+        self.inner
+            .update_json_of(self.inner.human_seat(), from, to)
+            .map_err(|e| JsError::new(&e))
     }
 
     /// まだ送っていない行の送り方（GAME_PROTOCOL §5.1）：`[{to, wait: "discard" | "turn" | null}, …]` の JSON。
@@ -234,11 +235,9 @@ impl TableSession {
 
     /// 席 `seat` の `update`（GAME_PROTOCOL §5）の JSON
     pub fn update(&self, seat: u8, from: usize, to: Option<usize>) -> Result<String, JsError> {
-        let v = self
-            .inner
-            .update_of(seat, from, to)
-            .map_err(|e| JsError::new(&e))?;
-        Ok(v.to_string())
+        self.inner
+            .update_json_of(seat, from, to)
+            .map_err(|e| JsError::new(&e))
     }
 
     /// まだ送っていない行の送り方（§5.6。どの席にも同じ）：`[{to, wait}, …]` の JSON

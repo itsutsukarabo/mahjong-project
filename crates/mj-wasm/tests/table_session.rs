@@ -119,6 +119,12 @@ fn each_seat_gets_only_its_own_view_and_its_own_choices() {
                         }
                     }
                     let text = u.to_string();
+                    // 画面へ送る文字（卓の状態を値の木に通さない道）は、値を文字にしたものとバイトまで同じ
+                    assert_eq!(
+                        s.update_json_of(seat, to, Some(st.to)).unwrap(),
+                        text,
+                        "seed {seed}"
+                    );
                     for bad in ["\"pile\"", "wall_salt", "game_seed"] {
                         assert!(!text.contains(bad), "seed {seed}: {bad}");
                     }
@@ -313,4 +319,39 @@ fn the_log_so_far_is_the_beginning_of_the_finished_log() {
             .contains("standins")
     );
     assert!(s.log_so_far(Some("[]")).is_err());
+}
+
+/// 戻った人への全部の行（`from` 0、GAME_PROTOCOL §5.6 の resume）：卓の状態を値の木に通さない道の文字は、値を文字にしたものと
+/// バイトまで同じ（半荘・何人の席でも。フィーバーの測り 2027-01-02 17:07 の、メモリが増える所の直し）
+#[test]
+fn the_whole_update_for_a_seat_coming_back_is_the_same_text_without_the_value_tree() {
+    for seed in 0..4u64 {
+        let seats: &[u8] = if seed % 2 == 0 { &[0, 1] } else { &[0, 1, 2] };
+        let mut s = Session::with_humans(cfg(seed, Length::Hanchan, None), seats).unwrap();
+        let mut steps = 0;
+        while !s.is_over() {
+            step(&mut s, None);
+            steps += 1;
+            // 半荘の途中でも、戻った人への全部の行を比べる
+            if steps == 150 {
+                for &seat in seats {
+                    assert_eq!(
+                        s.update_json_of(seat, 0, None).unwrap(),
+                        s.update_of(seat, 0, None).unwrap().to_string(),
+                        "seed {seed} seat {seat}"
+                    );
+                }
+            }
+        }
+        assert!(steps > 150, "seed {seed}");
+        for &seat in seats {
+            let text = s.update_json_of(seat, 0, None).unwrap();
+            assert_eq!(
+                text,
+                s.update_of(seat, 0, None).unwrap().to_string(),
+                "seed {seed} seat {seat}"
+            );
+            assert!(!text.contains("states\\u0000"), "seed {seed}");
+        }
+    }
 }
