@@ -18,7 +18,10 @@ export const FRAMES_3D = {
   river: { u0: -3, v0: 3.35, cols: 6, rows: 3, lastRow: 10 },
   /** 他家の手牌の帯：u0〜u1、内側の端が v0（立てた牌） */
   strip: { u0: -12.5, u1: 12.5, v0: 12.6 },
-  /** 抜いた牌の欄：帯の右の端に cols 枚 × rows 段を初めから取っておく（1 段目は帯の上、2 段目から内側へ。オーナーの方針：副露の欄の 2 列分） */
+  /**
+   * 抜いた牌の欄：帯の右の端に、1 段 cols 枚で、その卓の欄の枚数（table-model の nukiCells、2D と同じ）の段を初めから取っておく（1 段目は帯の上、
+   * 2 段目から内側へ）。rows は枚数を渡さない時の段の数（8 枚の欄）。北抜きのない卓（0 枚）は欄を取らず、副露が帯の右の端から並ぶ（S3）
+   */
   nuki: { cols: 4, rows: 2 },
   /** 間：手牌の牌の間・ツモ牌の前・副露の間・副露と抜いた牌の欄の間 */
   gap: { tile: 0.02, drawn: 0.3, meld: 0.15, block: 0.3 },
@@ -58,7 +61,13 @@ const { river: R, strip: S, nuki: N } = FRAMES_3D;
 export const riverFrame = (): Frame => ({ u0: R.u0, u1: R.u0 + R.cols * TILE.w + TILE.l - TILE.w, v0: R.v0, v1: R.v0 + R.rows * TILE.l });
 /** 他家の手牌の帯（立てた牌の足もと） */
 export const stripFrame = (): Frame => ({ u0: S.u0, u1: S.u1, v0: S.v0, v1: S.v0 + TILE.t });
-/** 抜いた牌の欄（晒した牌の始まり：副露はこの左へ並ぶ） */
-export const nukiFrame = (): Frame => ({ u0: S.u1 - N.cols * TILE.w, u1: S.u1, v0: S.v0 + TILE.l - N.rows * TILE.l, v1: S.v0 + TILE.l });
+/**
+ * 抜いた牌の欄（晒した牌の始まり：副露はこの左へ並ぶ）。cells は欄の枚数（nukiCells）：1 段 min(cells, cols) 枚 × ceil(cells / cols) 段。
+ * 0 枚の卓は幅 0（帯の右の端の 1 点。副露の始まりの点として使う）
+ */
+export const nukiFrame = (cells: number = N.cols * N.rows): Frame => {
+  const rows = Math.max(1, Math.ceil(cells / N.cols));
+  return { u0: S.u1 - Math.min(cells, N.cols) * TILE.w, u1: S.u1, v0: S.v0 + TILE.l - rows * TILE.l, v1: S.v0 + TILE.l };
+};
 /** 中央の板 */
 export const centerFrame = (): Frame => ({ u0: -FRAMES_3D.center, u1: FRAMES_3D.center, v0: -FRAMES_3D.center, v1: FRAMES_3D.center });

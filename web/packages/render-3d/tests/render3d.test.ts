@@ -217,6 +217,34 @@ describe("the tiles on the 3D table", () => {
     }
   });
 
+  it("keeps the kita place of the table's size from the start, like 2D: none on a table without kita, one row of four on a table with four kita tiles (S3)", () => {
+    const pon = (p: string, t: number) => ({ type: "pon", pai: p, consumed: [p, p], target: t });
+    const at = (kita: string[], cells: number) => {
+      const v = table([seat(0), seat(1, { hand: Array(10).fill("?"), melds: [pon("6z", 2)], kita }), seat(2)]);
+      return layoutTable(v, 0, cells);
+    };
+    const meldFrame = (l: Layout3D) => l.groups[placeKey({ kind: "meld", seat: 1, index: 0 })]!.frame;
+    // 北抜きのない卓：欄を取らないので、副露は帯の右の端から
+    const none = at([], 0);
+    checkLayout(none, "no kita");
+    expect(meldFrame(none).u1).toBe(FRAMES_3D.strip.u1);
+    expect(none.nukiCells).toBe(0);
+    // 4 枚の欄：1 段。抜く前と 4 枚抜いた後で副露の場所と手がかりの点が同じ
+    const before = at([], 4);
+    const after = at(Array(4).fill("4z"), 4);
+    checkLayout(after, "four kita");
+    expect(meldFrame(after)).toEqual(meldFrame(before));
+    expect(anchors3d(after).melds.right).toEqual(anchors3d(before).melds.right);
+    const f = nukiFrame(4);
+    expect(f.v1 - f.v0).toBeCloseTo(TILE.l, 9);
+    expect(f.u1 - f.u0).toBe(4 * TILE.w);
+    for (const t of after.tiles.filter((x) => x.id.startsWith("k:"))) expect(within(t, f), t.id).toBe(true);
+    expect(meldFrame(before).u1).toBe(f.u0 - FRAMES_3D.gap.block);
+    // 8 枚の欄（今までの既定の形）は 2 段
+    expect(nukiFrame(8)).toEqual(nukiFrame());
+    expect(nukiFrame(8).v1 - nukiFrame(8).v0).toBeCloseTo(2 * TILE.l, 9);
+  });
+
   it("keeps a closed kan, a pon and its added kan inside the seat's place (the added tile lies on the sideways tile)", () => {
     const v = table([
       seat(0),

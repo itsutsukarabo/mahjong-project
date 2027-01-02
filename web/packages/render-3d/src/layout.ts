@@ -2,7 +2,7 @@
 // 自分の手牌・ツモ牌・副露・抜いた牌は卓の上に置かず、2D の DOM の層（@mj/render-2d の paintSelfHand、§9.19-4 の "screen"）が描く。
 // 数字は frames.ts の表だけ。ルールは判断しない（並べるだけ）
 import type { SeatView, TableView } from "@mj/log-types";
-import { fixedAnchors, seatPosOf } from "@mj/render-2d";
+import { fixedAnchors, nukiCellsNow, seatPosOf } from "@mj/render-2d";
 import { meldLayout, placeKey } from "@mj/table-model";
 import { type Anchors, type Point, type Quad, SEAT_POSITIONS, type SeatPos } from "@mj/table-overlay";
 import { type Camera, makeCamera } from "./camera";
@@ -38,6 +38,8 @@ export interface Layout3D {
   tiles: Tile3D[];
   /** 牌の集まりの枠（副露 1 つ：placeKey の meld のキー） */
   groups: Record<string, { pos: SeatPos; frame: Frame; y: number }>;
+  /** 抜いた牌の欄の枚数（layoutTable に渡したもの。手がかりの点の副露の始まりも同じ欄で決める） */
+  nukiCells: number;
 }
 
 const { gap: G, river: R, strip: S } = FRAMES_3D;
@@ -87,9 +89,10 @@ function handTiles(s: SeatView, pos: SeatPos): Tile3D[] {
 }
 
 /** 副露：抜いた牌の欄の左から、手牌の方へ（1 つ目が角に一番近い）。中の牌はその席から見て左から右 */
-function meldTiles(s: SeatView, pos: SeatPos, groups: Layout3D["groups"]): Tile3D[] {
+function meldTiles(s: SeatView, pos: SeatPos, groups: Layout3D["groups"], cells: number): Tile3D[] {
   const out: Tile3D[] = [];
-  let right = nukiFrame().u0 - G.block;
+  // 北抜きのない卓は欄がないので、帯の右の端から
+  let right = cells > 0 ? nukiFrame(cells).u0 - G.block : S.u1;
   s.melds.forEach((m, i) => {
     const slots = meldLayout(m, s.seat, 4);
     const width = slots.reduce((a, sl) => a + (sl[0]?.sideways ? TILE.l : TILE.w), 0) + G.tile * (slots.length - 1);
@@ -128,8 +131,8 @@ function meldTiles(s: SeatView, pos: SeatPos, groups: Layout3D["groups"]): Tile3
 }
 
 /** 抜いた牌：欄の 1 段目（帯の上）から、cols 枚ずつ内側の段へ */
-function kitaTiles(s: SeatView, pos: SeatPos): Tile3D[] {
-  const f = nukiFrame();
+function kitaTiles(s: SeatView, pos: SeatPos, cells: number): Tile3D[] {
+  const f = nukiFrame(cells);
   const cols = FRAMES_3D.nuki.cols;
   return s.kita.map((t, i) => ({
     id: placeKey({ kind: "kita", seat: s.seat, index: i }),
@@ -148,8 +151,11 @@ function kitaTiles(s: SeatView, pos: SeatPos): Tile3D[] {
   }));
 }
 
-/** 卓の上の牌を並べる（viewSeat の席は河だけ。手牌・副露・抜いた牌は DOM の層） */
-export function layoutTable(view: TableView, viewSeat: number): Layout3D {
+/**
+ * 卓の上の牌を並べる（viewSeat の席は河だけ。手牌・副露・抜いた牌は DOM の層）。nukiCells は抜いた牌の欄の枚数（既定は今の卓の nukiCellsNow、
+ * 2D と同じ）。欄より多く抜いた席（ふつうは起きない）は、その席だけ欄を広げる
+ */
+export function layoutTable(view: TableView, viewSeat: number, nukiCells: number = nukiCellsNow()): Layout3D {
   const tiles: Tile3D[] = [];
   const groups: Layout3D["groups"] = {};
   const n = view.seats.length;
@@ -157,9 +163,10 @@ export function layoutTable(view: TableView, viewSeat: number): Layout3D {
     const pos = seatPosOf(s.seat, viewSeat, n);
     tiles.push(...riverTiles(s, pos));
     if (s.seat === viewSeat) continue;
-    tiles.push(...handTiles(s, pos), ...meldTiles(s, pos, groups), ...kitaTiles(s, pos));
+    const cells = Math.max(nukiCells, s.kita.length);
+    tiles.push(...handTiles(s, pos), ...meldTiles(s, pos, groups, cells), ...kitaTiles(s, pos, cells));
   }
-  return { tiles, groups };
+  return { tiles, groups, nukiCells };
 }
 
 /** 枠の足もと（または高さ y の面）を写した四角。角の名前はその席から見たもの（table-overlay の quadOf と同じ） */
@@ -189,7 +196,7 @@ export function anchors3d(layout: Layout3D | null, cam: Camera = makeCamera(), d
   return {
     hand: { ...byPos((p) => frameQuad(cam, p, stripFrame())), self: flat.hand.self },
     river: byPos((p) => frameQuad(cam, p, riverFrame())),
-    melds: { ...byPos((p) => frameQuad(cam, p, nukiFrame())), self: flat.melds.self },
+    melds: { ...byPos((p) => frameQuad(cam, p, nukiFrame(layout?.nukiCells ?? nukiCellsNow()))), self: flat.melds.self },
     drawn: flat.drawn,
     // 中央の板の上の面（台の高さ。字の DOM の層と結果の窓の点：S2）
     center: frameQuad(cam, "self", centerFrame(), FRAMES_3D.centerTop),
