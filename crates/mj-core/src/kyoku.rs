@@ -2341,18 +2341,9 @@ impl Kyoku {
 
     // ------------------------------------------------------------ 遷移：応答
 
-    #[allow(clippy::too_many_arguments)]
-    fn resolve_respond(
-        &mut self,
-        kind: RespondKind,
-        actor: u8,
-        tile: Tile,
-        riichi_pending: bool,
-        houtei: bool,
-        answers: &[(u8, Action)],
-    ) {
+    /// ロンした席（放銃者の下家から順）
+    fn rons_of(&self, actor: u8, answers: &[(u8, Action)]) -> Vec<u8> {
         let n = self.n;
-        // ロン（放銃者の下家から順）
         let mut rons: Vec<u8> = Vec::new();
         for off in 1..n {
             let s = (actor + off) % n;
@@ -2360,12 +2351,16 @@ impl Kyoku {
                 rons.push(s);
             }
         }
-        // ロンできたのに見送った席は振聴。`calls.furiten_on_yakuless_pass` なら、和了の形になる牌を見送った席も
-        // （役がなくてロンの選択肢がなかった席を含む。国士無双だけがロンできる暗槓・抜きドラ〔`kita.ron_on_kita_hands`〕は除く）
+        rons
+    }
+
+    /// ロンできたのに見送った席は振聴（選択肢は `self.options` の、その応答の窓の物）。`calls.furiten_on_yakuless_pass` なら、和了の形になる牌を見送った席も
+    /// （役がなくてロンの選択肢がなかった席を含む。国士無双だけがロンできる暗槓・抜きドラ〔`kita.ron_on_kita_hands`〕は除く）
+    fn pass_furiten(&mut self, kind: RespondKind, actor: u8, tile: Tile, rons: &[u8]) {
         let kokushi_only = kind == RespondKind::Ankan
             || (kind == RespondKind::Kita
                 && self.rules.kita.ron_on_kita_hands == RonOnKitaHands::KokushiOnly);
-        for s in (0..n).filter(|&s| s != actor && !rons.contains(&s)) {
+        for s in (0..self.n).filter(|&s| s != actor && !rons.contains(&s)) {
             let could = self
                 .options
                 .iter()
@@ -2382,6 +2377,83 @@ impl Kyoku {
                 }
             }
         }
+    }
+
+    /// 打牌がロンされずに通った：立直の成立とフィーバーの発動、後めくりのカンドラ、途中流局。局が終わったら true
+    fn discard_passed(&mut self, actor: u8, riichi_pending: bool) -> bool {
+        let n = self.n;
+        if riichi_pending {
+            // 宣言牌が通ったら、その手でフィーバーの発動を数える（Q-A9。ロンされたら発動しない）
+            let fever = self.fever_trigger(actor, None);
+            self.accept_riichi(actor, fever);
+            if let Some(double) = fever {
+                self.fever = Some(Fever {
+                    seat: actor,
+                    double,
+                    wins: 0,
+                    ura_shown: 0,
+                });
+            }
+        }
+        // 打牌が通ったので、残っている後めくりのカンドラをめくる（ankan_immediate_after_pass）
+        self.flush_pending_dora();
+        // 途中流局
+        if self.rules.draws.all_riichi && self.players.iter().all(|p| p.riichi_accepted) {
+            self.abortive(RyukyokuReason::AllRiichi, None);
+            return true;
+        }
+        if self.rules.draws.same_wind_discards
+            && self.uninterrupted
+            && self.discard_total == usize::from(n)
+            && self.first_winds.len() == usize::from(n)
+            && (27..31).contains(&self.first_winds[0].index())
+            && self.first_winds.iter().all(|k| *k == self.first_winds[0])
+        {
+            self.abortive(RyukyokuReason::SameWindDiscards, None);
+            return true;
+        }
+        if self.suukaikan_pending && self.rules.draws.suukaikan {
+            self.abortive(RyukyokuReason::Suukaikan, None);
+            return true;
+        }
+        false
+    }
+
+    /// 通る鳴き：大明槓・ポン → チー（同じ順なら放銃者の下家から）
+    fn call_of(&self, actor: u8, answers: &[(u8, Action)]) -> Option<(u8, Action)> {
+        let n = self.n;
+        let mut call: Option<(u8, Action)> = None;
+        for pri in [0u8, 1] {
+            for off in 1..n {
+                let s = (actor + off) % n;
+                if let Some(&(_, a)) = answers.iter().find(|(t, _)| *t == s) {
+                    let hit = match a {
+                        Action::Daiminkan | Action::Pon(..) => pri == 0,
+                        Action::Chi(..) => pri == 1,
+                        _ => false,
+                    };
+                    if hit && call.is_none() {
+                        call = Some((s, a));
+                    }
+                }
+            }
+        }
+        call
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_respond(
+        &mut self,
+        kind: RespondKind,
+        actor: u8,
+        tile: Tile,
+        riichi_pending: bool,
+        houtei: bool,
+        answers: &[(u8, Action)],
+    ) {
+        let n = self.n;
+        let mut rons = self.rons_of(actor, answers);
+        self.pass_furiten(kind, actor, tile, &rons);
         for &(s, a) in answers {
             if a == Action::PassNoten || a == Action::DeclareNoten {
                 self.players[usize::from(s)].declared_noten = true;
@@ -2406,58 +2478,10 @@ impl Kyoku {
         }
         match kind {
             RespondKind::Discard => {
-                if riichi_pending {
-                    // 宣言牌が通ったら、その手でフィーバーの発動を数える（Q-A9。ロンされたら発動しない）
-                    let fever = self.fever_trigger(actor, None);
-                    self.accept_riichi(actor, fever);
-                    if let Some(double) = fever {
-                        self.fever = Some(Fever {
-                            seat: actor,
-                            double,
-                            wins: 0,
-                            ura_shown: 0,
-                        });
-                    }
-                }
-                // 打牌が通ったので、残っている後めくりのカンドラをめくる（ankan_immediate_after_pass）
-                self.flush_pending_dora();
-                // 途中流局
-                if self.rules.draws.all_riichi && self.players.iter().all(|p| p.riichi_accepted) {
-                    self.abortive(RyukyokuReason::AllRiichi, None);
+                if self.discard_passed(actor, riichi_pending) {
                     return;
                 }
-                if self.rules.draws.same_wind_discards
-                    && self.uninterrupted
-                    && self.discard_total == usize::from(n)
-                    && self.first_winds.len() == usize::from(n)
-                    && (27..31).contains(&self.first_winds[0].index())
-                    && self.first_winds.iter().all(|k| *k == self.first_winds[0])
-                {
-                    self.abortive(RyukyokuReason::SameWindDiscards, None);
-                    return;
-                }
-                if self.suukaikan_pending && self.rules.draws.suukaikan {
-                    self.abortive(RyukyokuReason::Suukaikan, None);
-                    return;
-                }
-                // 鳴き：大明槓・ポン → チー
-                let mut call: Option<(u8, Action)> = None;
-                for pri in [0u8, 1] {
-                    for off in 1..n {
-                        let s = (actor + off) % n;
-                        if let Some(&(_, a)) = answers.iter().find(|(t, _)| *t == s) {
-                            let hit = match a {
-                                Action::Daiminkan | Action::Pon(..) => pri == 0,
-                                Action::Chi(..) => pri == 1,
-                                _ => false,
-                            };
-                            if hit && call.is_none() {
-                                call = Some((s, a));
-                            }
-                        }
-                    }
-                }
-                if let Some((s, a)) = call {
+                if let Some((s, a)) = self.call_of(actor, answers) {
                     self.apply_call(s, actor, tile, a);
                     return;
                 }
