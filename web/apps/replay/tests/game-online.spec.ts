@@ -1535,6 +1535,66 @@ test("a set_rules over 64 KB is not sent: the host's window says why, the room k
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+test("the new alice in a friend room: the host picks it in the room's detailed settings, both see it, and a win with hits shows アリス in the chips (Q-対戦-16 の答えの 3)", async ({ browser }) => {
+  test.setTimeout(hang(900_000));
+  // 結果の窓を出すサーバー（OK を画面が自分で押すまで 1 秒。待ちなしのサーバーは窓を出さない）
+  const at = await serve({ MJ_GS_TEST_WIN: "1000" });
+  const a = await host(browser, "主", { at, length: "hanchan" });
+  const b = await guest(browser, a.url, "友");
+  await a.page.locator("#lobbyDetail").click();
+  const rowA = (key: string) => a.page.locator(`#rulesGroups .row[data-key="${key}"]`);
+  for (const k of ["alice.on_riichi", "alice.on_closed", "alice.on_open"]) {
+    await rowA(k).locator("select").selectOption("tulip");
+    await expect(rowA(k).locator("select")).toHaveValue("tulip");
+  }
+  await rowA("chips.enabled").locator("button").click();
+  await expect(rowA("chips.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
+  await a.page.keyboard.press("Escape");
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("詳細設定で 4 個の項目を変えています");
+  await begin(a, b);
+  await Promise.all([a, b].map(started));
+  // 結果の窓はサーバーが閉じる（打つ合間の見回しでは見逃す）ので、祝儀の欄に「アリス」が描かれたかを、画面の変わり目ごとに見ておく
+  for (const s of [a, b])
+    await s.page.evaluate(() => {
+      const w = window as unknown as { aliceSeen?: boolean };
+      new MutationObserver(() => {
+        if ([...document.querySelectorAll("#table .result-chips")].some((e) => e.textContent?.includes("アリス"))) w.aliceSeen = true;
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+  // 最後まで打つ（和了できれば和了、ほかはツモ切り・見送り）
+  const play = async (s: Screen) => {
+    for (;;) {
+      const h = await s.page.waitForFunction(
+        () => {
+          const g = window.__game;
+          if (!document.getElementById("crash")!.hidden) return "crash";
+          if (g.over()) return "over";
+          return g.choices() ? "play" : null;
+        },
+        null,
+        { timeout: hang(60_000), polling: 50 },
+      );
+      const what = await h.jsonValue();
+      if (what === "over") return;
+      if (what === "crash") throw new Error(await s.page.locator("#crash").innerText());
+      await s.page.evaluate(() => {
+        const g = window.__game;
+        const c = g.choices();
+        if (c) g.act(c.find((x) => /^(tsumo|ron|hora)/.test(x)) ?? c.find((x) => x.startsWith("dahai:") && x.endsWith(":tsumogiri")) ?? c.find((x) => x === "pass") ?? c[0]!);
+      });
+    }
+  };
+  await Promise.all([play(a), play(b)]);
+  // 部屋のルールは、画面の config に届いた形で見る（start_game の行は update に載らない）
+  expect(await a.page.evaluate(() => window.__game.config()!.rules)).toEqual({ base: "tenhou-sanma", edits: expect.objectContaining({ "alice.on_riichi": "tulip", "alice.on_closed": "tulip", "alice.on_open": "tulip", "chips.enabled": true }) });
+  const hits = lines(a).filter((l) => l.type === "hora").reduce((n, l) => n + ((l.alice_hits as number | undefined) ?? 0), 0);
+  expect(hits).toBeGreaterThan(0);
+  const seen = await Promise.all([a, b].map((s) => s.page.evaluate(() => (window as unknown as { aliceSeen?: boolean }).aliceSeen === true)));
+  expect(seen.some(Boolean)).toBe(true);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 // ---- 家の LAN の確かめ（GAME_LAN_TRIAL §8）のうち、2 つのブラウザの場面で自動にできる所（§8.1 の表。オーナー 2026-12-31 の列の後ろの (1)） ----
 
 /** タイトルの「友人と打つ」から部屋に戻る（同じブラウザの、新しいタブか、やめた後のタイトル）：招待の URL のままなら窓の「入る」、そうでなければ「入った部屋」の一覧から（comeBack と同じ分け方） */

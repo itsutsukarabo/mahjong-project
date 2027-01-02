@@ -17,15 +17,10 @@ version = 1
 # （GAME_PROTOCOL §2 第29版：前の GAME_FORMS の代わり。オーナー 2026-12-28、1 つのことを 2 か所に書かない）
 order = ["tenhou-sanma", "fever-sanma", "tenhou-yonma"]
 
-# どの基本でも出さない（51 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
+# どの基本でも出さない（47 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
 hidden = [
   # 牌の設定の行の列。段 3 まで出し方の表に出さない（Q-対戦-8 の 1a）
   "tiles.set",
-  # 新しいアリス（段 2 の T5）。段 3 で対戦が出し方を決めるまで出さない（Q-フィーバー-23 の答え a の 1、オーナー 2027-01-01）
-  "alice.on_riichi",
-  "alice.on_closed",
-  "alice.on_open",
-  "alice.hit_chips",
   # 点数の方式 han_linear とその点・1 翻の昇格
   "points.scoring",
   "points.ron_per_han",
@@ -245,10 +240,22 @@ items = [
   "yakuman.tenhou_win_tile",
 ]
 
+# 新しいアリス（段 2 の T5）。詳細設定のある基本（天鳳三麻・天鳳四麻：どちらも tiles = true）に出す。フィーバー三麻は詳細設定を出さない
+# （詳細設定の入口を出さない基本）ので、今のアリス（alice.enabled）の卓では出ない（Q-対戦-16 の答えの 3 の b、オーナー 2027-01-02 11:00）
+[[group]]
+title = "アリス"
+items = [
+  "alice.on_riichi",
+  "alice.on_closed",
+  "alice.on_open",
+]
+
 [[group]]
 title = "祝儀"
 items = [
   "chips.enabled",
+  # 新しいアリスの 1 ヒットの祝儀（カタログの related で新しいアリスの 3 つと並ぶ）
+  "alice.hit_chips",
   "chips.values.ippatsu",
   "chips.values.aka",
   "chips.values.ura",
@@ -326,6 +333,10 @@ basic = { "table.length" = ["single"] }
 "points.kiriage_mangan" = { true = "あり", false = "なし" }
 "points.rinshan_tsumo_fu" = { true = "2符を付ける", false = "付けない" }
 "tiles.manzu" = { all = "1m〜9m（全部）", terminals_only = "1m・9mだけ", ones_sevens_fi_ba = "1m・7m・フィ萬・バ萬" }
+# 新しいアリスの判定（Q-対戦-16 の答えの 3、2027-01-02。長い文は詳細設定の窓のまま。対戦が決めた短い言葉：値の名前そのもの）
+"alice.on_riichi" = { tulip = "チューリップ", alice = "アリス" }
+"alice.on_closed" = { tulip = "チューリップ", alice = "アリス" }
+"alice.on_open" = { tulip = "チューリップ", alice = "アリス" }
 "wall.layout" = { dead_wall_constant = "王牌を残す", fixed_rinshan = "嶺上牌を別の列に" }
 "wall.kan_dora_column_drawn" = { no_kan = "槓できない", kan_without_dora = "槓できる（ドラなし）" }
 "wall.haitei_on_last_rinshan" = { true = "両方付く", false = "嶺上開花だけ" }

@@ -107,6 +107,10 @@ PLAN §2.5（3 版）のとおり、フィーバー由来の項目は、アリ�
 - **今のアリス（`alice.*`）は天鳳の基本の上では通らない**：validate が `wall.layout = fixed_rinshan` と `points.scoring = han_linear` を求める（`rules.rs` 1323〜1328 行）。han_linear は天鳳では出さない項目（`wall.layout` は PLAN 4 版で出す方へ）。PLAN §4.4 のとおり新しいアリスは新しいキー（段 2）なので、**段 1 ではアリス系を出さない**［案］
 - **リーチのみの役満（`yaku.riichi_only_ron_yakuman`）は今のままで出せる**：fu_han でも役満の点で数える（`yaku.rs` 376〜395 行、`yakuman_base`）。validate に関係はない。段 1 で「変えられる」にする［案］
   - 「ヒットがあっても役満のまま」（PLAN §2.5）は、今の `alice.hits_on_yakuman` の決まりの外（今のアリスが出ないので段 1 では起きない）。段 2 の新しいアリスで確かめる
+- **新しいアリス（段 2 の T5）を出す**（Q-対戦-16 の答えの 3 の b、オーナー 2027-01-02 11:00）：`alice.on_riichi`・`alice.on_closed`・`alice.on_open` を「アリス」のまとまりに、`alice.hit_chips` を「祝儀」のまとまりの `chips.enabled` の次に（カタログの related で並ぶ）。
+  出すのは詳細設定のある天鳳三麻・天鳳四麻（`rules/edit/table.toml`）。新しいアリスは今のアリス（`alice.enabled`、出さないまま）と別のキーで、`fixed_rinshan`・han_linear を求めない。
+  カタログの `play`（on_* は true、hit_chips は false）は変えない：on_* を変えると、座っていた学んだ AI は §3 の形で外れる（「rules differ from the game: alice.on_riichi」）。
+  パネルの短い言葉は、値の名前そのもの（「チューリップ」「アリス」）。テスト：`game-rules-edit.spec.ts`（1 人の対局）・`game-online.spec.ts`（友人戦の部屋）の「the new alice」、和了の窓の祝儀に「アリス」の行
 
 ### 1.5 1 つの項目で 2 つのキーを動かす（Q4 の答え、PLAN §2.6）
 

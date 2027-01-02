@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { expect, test } from "./guard";
+import { expect, hang, test } from "./guard";
 import { onFailure } from "./game-actions";
 
 test.use(onFailure);
@@ -189,6 +189,82 @@ test("a game with detailed settings: the worker gets {base, edits} and the log h
   expect(start.rules.table.length).toBe("tonpuu");
   expect(start.rules.points.starting).toBe(40000);
   await expect(page.locator("#formTag")).toHaveText("天鳳三麻・東風戦");
+  expect(errors).toEqual([]);
+});
+
+test("the new alice (alice.on_riichi・on_closed・on_open) is chosen in the detailed settings of tenhou-sanma: a seated model becomes RuleBot (rules differ), and a win with hits shows アリス in the chips (Q-対戦-16 の答えの 3)", async ({ page }) => {
+  test.setTimeout(hang(300_000));
+  const ok = JSON.parse(readFileSync(join(here, "model-manifest-ok.json"), "utf8"));
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [{ id: "fit@u1", name: "fit@u1", role: "合う" }] } }));
+  await page.route("**/models/fit@u1/manifest.json", (r) => r.fulfill({ json: ok }));
+  const errors = await open(page, "&seed=0x7&seat=0&hideseed=1&time=none&winwait=2000&winanim=0&length=single");
+  await page.locator("#opp1").selectOption("fit@u1");
+  await page.locator("#opp2").selectOption("rulebot");
+  await page.locator("#rulesOpen").click();
+  // 「アリス」のまとまりに 3 つ、1 ヒットの祝儀は「祝儀」のまとまり
+  const groupOf = (key: string) => row(page, key).evaluate((e) => e.closest(".ruleGroup")?.querySelector("h3")?.textContent ?? null);
+  for (const k of ["alice.on_riichi", "alice.on_closed", "alice.on_open"]) expect(await groupOf(k)).toBe("アリス");
+  expect(await groupOf("alice.hit_chips")).toBe("祝儀");
+  // 打ち方に効く項目なので、座っていたモデルは RuleBot にして知らせる（今の rules differ の形）
+  await row(page, "alice.on_riichi").locator("select").selectOption("tulip");
+  await expect(page.locator("#rulesNoticeList li")).toHaveText(["下家（fit@u1）は、このルールでは使えません。RuleBot にしました（rules differ from the game: alice.on_riichi）"]);
+  await page.locator("#rulesNoticeOk").click();
+  await expect(page.locator("#opp1")).toHaveValue("rulebot");
+  await expect(page.locator('#opp1 option[value="fit@u1"]')).toBeDisabled();
+  for (const k of ["alice.on_closed", "alice.on_open"]) {
+    await row(page, k).locator("select").selectOption("tulip");
+    await expect(row(page, k).locator("select")).toHaveValue("tulip");
+  }
+  await row(page, "chips.enabled").locator("button").click();
+  await expect(row(page, "chips.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
+  await row(page, "table.length").locator("select").selectOption("hanchan");
+  await expect(row(page, "table.length").locator("select")).toHaveValue("hanchan");
+  await page.locator("#rulesClose").click();
+  await page.locator("#startBtn").click();
+  await expect(page.locator("#setup")).toBeHidden();
+  await page.waitForFunction(() => window.__game.lines().length > 0);
+  const start = (await page.evaluate(() => window.__game.lines()))[0] as { rules: { alice: Record<string, unknown> } };
+  expect([start.rules.alice.on_riichi, start.rules.alice.on_closed, start.rules.alice.on_open]).toEqual(["tulip", "tulip", "tulip"]);
+  // 打ち切るまで、和了の窓ごとに：ヒットのある和了の局なら、祝儀に「アリス」の行（人の席は和了できれば和了）
+  let hit = 0;
+  let counted = 0;
+  for (let n = 0; n < 600 && hit === 0; n++) {
+    const x = await page
+      .waitForFunction(() => {
+        const g = window.__game;
+        const w = g.resultWindow();
+        if (w) return w.open && document.querySelector("#winOk:not([disabled])") ? "win" : null;
+        if (g.over()) return "over";
+        return g.choices() ? "choose" : null;
+      }, null, { timeout: hang(60_000) })
+      .then((h) => h.jsonValue());
+    if (x === "over") break;
+    if (x === "win") {
+      // start_kyoku の行には kyoku_idx の欄がないので、牌譜の全部の和了のヒットの合計から、前の局の終わりの窓までの分を引く
+      const w = await page.evaluate(() => {
+        const g = window.__game;
+        const k = g.resultWindow()!.kyoku_idx;
+        const lines = g.lines() as { type: string; kyoku_idx?: number; alice_hits?: number }[];
+        const total = lines.filter((l) => l.type === "hora").reduce((a, l) => a + (l.alice_hits ?? 0), 0);
+        const ended = lines.some((l) => l.type === "kyoku_end" && l.kyoku_idx === k);
+        return { total, ended, chips: [...document.querySelectorAll("#table .result-chips")].map((e) => e.textContent ?? "").join("|") };
+      });
+      if (w.ended) {
+        if (w.total > counted) {
+          expect(w.chips).toContain("アリス");
+          hit = w.total - counted;
+        }
+        counted = w.total;
+      }
+      await page.locator("#winOk").click();
+      continue;
+    }
+    await page.evaluate(() => {
+      const ch = window.__game.choices()!;
+      window.__game.act(ch.find((c) => /^(tsumo|ron|hora)/.test(c)) ?? ch.at(-1)!);
+    });
+  }
+  expect(hit).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
 

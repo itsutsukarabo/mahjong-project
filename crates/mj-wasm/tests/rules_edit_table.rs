@@ -457,9 +457,10 @@ fn the_short_words_fit_the_panel() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
     assert_eq!(missing, 0);
-    // 決まった 157 個（88 項目）と、鳴いた手の祝儀の false の 1 つ（Q-フィーバー-5、オーナー 2026-12-31）。オーナーが直した 4 つ
-    assert_eq!(t.short.len(), 88);
-    assert_eq!(t.short.values().map(|m| m.len()).sum::<usize>(), 158);
+    // 決まった 157 個（88 項目）と、鳴いた手の祝儀の false の 1 つ（Q-フィーバー-5、オーナー 2026-12-31）。オーナーが直した 4 つ。
+    // 新しいアリスの 3 項目 × 2 つ（チューリップ・アリス。Q-対戦-16 の答えの 3、2027-01-02）
+    assert_eq!(t.short.len(), 91);
+    assert_eq!(t.short.values().map(|m| m.len()).sum::<usize>(), 164);
     let w = |k: &str, v: &str| t.short[k][v].as_str();
     assert_eq!(w("points.tsumo_payment", "split"), "北家の分を等分");
     assert_eq!(
