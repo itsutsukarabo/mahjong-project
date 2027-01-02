@@ -18,7 +18,7 @@ import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCa
 import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import { CSV_BAD_CODE, csvFile, decodeCsv, tilesSection } from "./tiles-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, tilesNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
+import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, colorTilesOf, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, tilesNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween, endChips, tileLabelOf } from "@mj/table-model";
 import type { GameAuto } from "@mj/engine/auto";
 import { placeOverlays, type Rect, screenFit } from "@mj/table-overlay";
@@ -610,7 +610,7 @@ const named = (v: TableView): TableView => ({ ...v, seats: v.seats.map((s) => ({
 /** 卓を描く。animate なら前の時点からの差で牌を動かす */
 function draw(animate: boolean): void {
   const raw = states[shown];
-  if (!raw || !config) return;
+  if (!raw || !config || tilesWait) return;
   const v = named(raw);
   const host = $("table");
   const before = animate && animOn ? captureRects(host) : null;
@@ -703,15 +703,26 @@ let feverSeen = false;
  */
 /** 最後の setKind の牌の絵の用意と、その後の描き直しが済むまで（テストが、描き直しの前後で画素を比べないように待つ） */
 let tableTiles: Promise<void> = Promise.resolve();
+/**
+ * 牌の設定の卓の色の牌の絵を用意している間は、卓を描かない（C5：前は作り直しの前に描いた卓で、色の牌が絵のないまま一瞬出た）。
+ * 用意が済むか落ちたら下の then・catch が描く。局の始めに 1 度だけ（setKind は対局の最初の update で呼ぶ）
+ */
+let tilesWait = false;
 
 function setKind(rules: LogRules | null): void {
   // 卓の形はすぐに替わる。牌の絵は、始める前に読んであれば何もしない
-  // 牌の設定の卓の色の牌（5pg・Nv など）は、一枚絵を作り直した後に絵になる（配信の cf25c641）。作り直しの間に描いた卓は裏のままなので、済んだら描き直す
+  // 牌の設定の卓の色の牌（5pg・Nv など）は、一枚絵を作り直した後に絵になる（配信の cf25c641）。色の牌のある卓は、済むまで描かない
+  tilesWait = colorTilesOf(rules).length > 0;
+  const redraw = () => {
+    tilesWait = false;
+    if (config && states[shown]) draw(false);
+  };
   tableTiles = useTableRules(rules)
-    .then(() => {
-      if (config && states[shown]) draw(false);
-    })
-    .catch((e: unknown) => console.warn("tiles", e));
+    .then(redraw)
+    .catch((e: unknown) => {
+      console.warn("tiles", e);
+      redraw();
+    });
   const kind = tableKindNow();
   feverSeen ||= kind.feverTiles;
   fit();

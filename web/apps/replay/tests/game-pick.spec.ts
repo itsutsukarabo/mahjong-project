@@ -320,3 +320,34 @@ test("auto tsumo by effect 6 (T6): after the riichi the human is not asked, the 
   }
   throw new Error("the human did not win by the auto tsumo");
 });
+
+test("a tile-set table never paints a colored tile without its picture at the start: the own hand has the gold north's face from the first paint (C5)", async ({ page }) => {
+  // 前は、局の始めに一枚絵の作り直し（useTableRules、色の牌を足す）の前に卓を描き、色の牌が絵のないまま（data-face なし）で一瞬出ていた。
+  // 自分の手牌（.slot）の牌に絵の名前のない時が 1 度でもあれば落ちる（描くたびの DOM の変わり目を、ページを開く前から見張る）
+  const kinds = [..."mps"].flatMap((x) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${x}`)).concat(["E", "S", "W", "N", "P", "F", "C"]);
+  const set = kinds.map((t) => ({ tile: t, color: "plain", count: t === "N" ? 2 : 4, effects: t === "N" ? [[4, 1]] : ([] as number[][]) }));
+  set.splice(kinds.indexOf("N") + 1, 0, { tile: "N", color: "gold", count: 2, effects: [[4, 1]] });
+  const edits = { "kita.mode": "nukidora", "tiles.red_fives.m": 0, "tiles.red_fives.p": 0, "tiles.red_fives.s": 0, "tiles.set": set };
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.addInitScript((e) => {
+    localStorage.setItem("game.ruleEdits", JSON.stringify({ base: "tenhou-yonma", edits: e }));
+    const w = window as unknown as { faceless: string[]; painted: number };
+    w.faceless = [];
+    w.painted = 0;
+    new MutationObserver(() => {
+      const hand = [...document.querySelectorAll<HTMLElement>("#table .slot .tile")];
+      if (hand.length === 0) return;
+      w.painted++;
+      for (const t of hand) if (!t.dataset.face) w.faceless.push(t.closest<HTMLElement>(".slot")?.dataset.action ?? t.className);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-face", "class"] });
+  }, edits);
+  await page.goto("/game.html?autostart=1&seed=0xf&seat=0&botdelay=0&anim=0&hideseed=1&time=none&rules=tenhou-yonma");
+  await ready(page);
+  // 種 0xf は親（人）の配牌に金の北が 1 枚（上の T4e のテストと同じ卓）
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll('#table .slot .tile[data-face="Pei-Gold"]').length)).toBe(1);
+  const seen = await page.evaluate(() => {
+    const w = window as unknown as { faceless: string[]; painted: number };
+    return { faceless: w.faceless, painted: w.painted > 0 };
+  });
+  expect(seen).toEqual({ faceless: [], painted: true });
+});
