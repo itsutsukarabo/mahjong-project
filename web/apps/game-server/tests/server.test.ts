@@ -9,7 +9,8 @@ import { WebSocket } from "ws";
 import { NO_PACING } from "@mj/engine/pacing";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { originOk } from "../src/origin.ts";
-import { type RunningServer, STOPPING, startServer } from "../src/server.ts";
+import type { IncomingMessage } from "node:http";
+import { type RunningServer, STOPPING, clientIp, startServer } from "../src/server.ts";
 import { MESSAGE_MAX_BYTES, SET_RULES_MAX_BYTES } from "../src/messages.ts";
 import { bigRules } from "./big-rules.ts";
 
@@ -17,8 +18,8 @@ const SITE = "https://mj.example";
 const top = mkdtempSync(join(tmpdir(), "mj-gs-"));
 const dir = join(top, "pages");
 let s: RunningServer;
-const boot = (o: { origin?: string | null; maxSockets?: number; selfOnly?: boolean; seed?: string; lots?: (n: number) => number[]; rooms?: string; logs?: string } = {}) =>
-  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, logs: o.logs ?? null, rooms: o.rooms ?? null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { lots: o.lots, match: { pacing: NO_PACING, seed: o.seed, engineGit: "test", log: () => {} } } });
+const boot = (o: { origin?: string | null; maxSockets?: number; maxPerIp?: number; selfOnly?: boolean; seed?: string; lots?: (n: number) => number[]; rooms?: string; logs?: string } = {}) =>
+  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, logs: o.logs ?? null, rooms: o.rooms ?? null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, maxPerIp: o.maxPerIp, hub: { lots: o.lots, match: { pacing: NO_PACING, seed: o.seed, engineGit: "test", log: () => {} } } });
 
 beforeAll(async () => {
   mkdirSync(join(dir, "assets"), { recursive: true });
@@ -47,9 +48,10 @@ const get = (path: string, o: { method?: string; headers?: Record<string, string
   });
 
 /** つなぐ。断られたら HTTP の番号 */
-const open = (origin: string | undefined, port = s.port) =>
+const open = (origin: string | undefined, port = s.port, forwardedFor?: string) =>
   new Promise<WebSocket | number>((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, origin === undefined ? {} : { origin });
+    const headers = forwardedFor === undefined ? undefined : { "x-forwarded-for": forwardedFor };
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { ...(origin === undefined ? {} : { origin }), headers });
     ws.on("open", () => resolve(ws));
     ws.on("unexpected-response", (_q, res) => {
       resolve(res.statusCode!);
@@ -120,6 +122,38 @@ describe("origin", () => {
     expect([typeof a, typeof b]).toEqual(["object", "object"]);
     expect(await open(SITE, t.port)).toBe(503);
     await t.stop();
+  });
+  // IP ごとの上限（オーナー 2027-01-02 14:20 の 2）。前は全体の上限だけで、1 つの IP が全体を使い切れた（Caddy の後ろではどのつなぎも 127.0.0.1 から来る）
+  it("refuses a new socket from an IP over its own limit (the ones it has stay), while another IP still connects", async () => {
+    const t = await boot({ maxSockets: 6, maxPerIp: 3 });
+    const mine: (WebSocket | number)[] = [];
+    for (let i = 0; i < 3; i++) mine.push(await open(SITE, t.port, "203.0.113.5"));
+    expect(mine.map((x) => typeof x)).toEqual(["object", "object", "object"]);
+    expect(await open(SITE, t.port, "203.0.113.5")).toBe(429);
+    // 断った後も、前の 3 本は開いたまま
+    expect(mine.map((x) => (x as WebSocket).readyState)).toEqual([WebSocket.OPEN, WebSocket.OPEN, WebSocket.OPEN]);
+    expect(typeof (await open(SITE, t.port, "203.0.113.6"))).toBe("object");
+    // 1 本閉じれば、同じ IP からまたつなげる
+    (mine[0] as WebSocket).close();
+    await new Promise((r) => (mine[0] as WebSocket).once("close", r));
+    await expect.poll(async () => {
+      const x = await open(SITE, t.port, "203.0.113.5");
+      if (typeof x === "object") x.close();
+      return typeof x;
+    }).toBe("object");
+    await t.stop();
+  });
+  it("the IP of a socket: X-Forwarded-For only from this machine (Caddy), the last value; from elsewhere the socket's own address", () => {
+    const req = (remoteAddress: string, xff?: string) => ({ socket: { remoteAddress }, headers: xff === undefined ? {} : { "x-forwarded-for": xff } }) as unknown as IncomingMessage;
+    expect(clientIp(req("127.0.0.1", "203.0.113.5"))).toBe("203.0.113.5");
+    expect(clientIp(req("::1", "203.0.113.5"))).toBe("203.0.113.5");
+    expect(clientIp(req("::ffff:127.0.0.1", "203.0.113.5"))).toBe("203.0.113.5");
+    // Caddy は外から来た見出しを上書きする（Caddyfile.example）。付け足した形でも、最後の値（Caddy が付けた方）
+    expect(clientIp(req("127.0.0.1", "198.51.100.1, 203.0.113.5"))).toBe("203.0.113.5");
+    // 127.0.0.1 以外から来た見出しは信じない（家の LAN の待ち受けなど：見出しを偽れば上限を逃げられる）
+    expect(clientIp(req("192.168.1.20", "203.0.113.5"))).toBe("192.168.1.20");
+    expect(clientIp(req("127.0.0.1"))).toBe("127.0.0.1");
+    expect(clientIp(req("127.0.0.1", " "))).toBe("127.0.0.1");
   });
 });
 

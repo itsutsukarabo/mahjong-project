@@ -16,7 +16,7 @@ import { Match, type MatchOptions } from "./match.ts";
 import { Budget, type ClientMessage, parseClient } from "./messages.ts";
 import type { RoomStore, StatLine, StoredGame } from "./room-store.ts";
 import { derive, type Member, type Room, type Rooms, seatsOf } from "./rooms.ts";
-import { keyHash, keyMatches, newSeatKey } from "./secrets.ts";
+import { keyHash, keyMatches, newSeatKey, logCode } from "./secrets.ts";
 
 export type ServerMessage = OnlineMessage;
 /** /status に出す、終わった対局の ping と平均の秒数の数 */
@@ -317,7 +317,7 @@ export class Hub {
     if (store) {
       for (const r of store.loaded) {
         if (!rooms.restore(r.room)) {
-          opts.match.log?.(`rooms: ${r.room.code} not restored (too many rooms)`);
+          opts.match.log?.(`rooms: ${logCode(r.room.code)} not restored (too many rooms)`);
           continue;
         }
         this.games.set(r.room, r.games);

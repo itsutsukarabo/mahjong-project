@@ -1,6 +1,7 @@
 // 待機中の部屋と成績をファイルに残す（src/room-store.ts、GAME_UI §10.2.21 の F4）：書いて読むと同じ、鍵そのもの・プレイヤーの番号そのものは入らない、
 // 中身が同じなら書かない、書いている途中で落ちても前のものが読める、24 時間を過ぎた部屋は起動の時に消える、消すのは自分の形のフォルダだけ、
 // 読めない room.json は残して部屋を作らない、成績の行の壊れた行は飛ばす、配る画面のフォルダと重なれば起動しない
+import { INVITE_ALPHABET, INVITE_LENGTH, logCode } from "../src/secrets.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +22,9 @@ beforeEach(() => {
   now = Date.parse("2026-12-20T00:00:00Z");
 });
 afterEach(() => rmSync(top, { recursive: true, force: true }));
+// サーバーの記録（journalctl）に、招待の符号そのもの（16 字）を出さない。出すのは頭の数文字だけ（オーナー 2027-01-02 14:20 の 3）
+const WHOLE_CODE = new RegExp(`[${INVITE_ALPHABET}]{${INVITE_LENGTH}}`);
+afterEach(() => expect(said.filter((l) => WHOLE_CODE.test(l))).toEqual([]));
 
 const store = (o: { pages?: string | null; idleMs?: number } = {}) => new RoomStore(dir, { pages: o.pages ?? null, log: (l) => said.push(l), clock: () => now, idleMs: o.idleMs ?? DAY });
 
@@ -264,7 +268,7 @@ describe("room-store", () => {
     expect(r.room.time).toEqual({ enabled: true, per_action: 3, reserve: 20 });
     expect(r.games).toEqual([{ ...GAMES[0], rules: FEVER }]);
     expect(r.stats.map((l) => [l.game_id, l.rules])).toEqual([[LINE.game_id, FEVER]]);
-    expect(said).toEqual([`rooms: ${room.code}/room.json is an old fever room with time {"enabled":true,"per_action":5,"reserve":10}: read with the time of fever-sanma {"enabled":true,"per_action":3,"reserve":20}`]);
+    expect(said).toEqual([`rooms: ${logCode(room.code)}/room.json is an old fever room with time {"enabled":true,"per_action":5,"reserve":10}: read with the time of fever-sanma {"enabled":true,"per_action":3,"reserve":20}`]);
     // 読んだだけでは何も書かない（部屋の様子が変わって書く時だけ、新しい形で書く。成績の前の行は足すだけで書き換えない）
     await t.idle();
     expect([readFileSync(at), readFileSync(stats)]).toEqual(before);
@@ -294,7 +298,7 @@ describe("room-store", () => {
     await s.idle();
     writeFileSync(join(dir, room.code, "stats.jsonl"), `${readFileSync(join(dir, room.code, "stats.jsonl"), "utf8")}{"game_id":"x","ru`);
     expect(store().loaded[0]!.stats).toEqual([LINE]);
-    expect(said).toEqual([`rooms: ${room.code}/stats.jsonl has 1 line(s) that cannot be read: skipped`]);
+    expect(said).toEqual([`rooms: ${logCode(room.code)}/stats.jsonl has 1 line(s) that cannot be read: skipped`]);
   });
 
   it("drop removes the folder of a room that went away (24 hours after the last entry)", async () => {

@@ -30,3 +30,18 @@ web/apps/replay/playwright-report/
 # 包んだ対戦の画面（web/apps/desktop/scripts/pack.mjs）と、その Playwright の出力
 web/apps/desktop/out/
 web/apps/desktop/test-results/
+
+# 秘密の名前（サーバーの設定 env・.env、鍵・証明書）は、どのフォルダに置いても git に入れない。リポジトリは公開
+# （オーナー 2027-01-02 14:20。確かめは web/apps/game-server/tests/secrets-ignored.test.ts）
+env
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*

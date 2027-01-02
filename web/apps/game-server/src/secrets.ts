@@ -10,6 +10,12 @@ export const INVITE_LENGTH = 16;
 /** 席の鍵：32 バイト = 256 ビットを base64url で 43 字 */
 export const SEAT_KEY_BYTES = 32;
 
+/**
+ * サーバーの記録（journalctl）に書く時の招待の符号：頭の 4 字と「…」だけ（符号を知れば部屋に入れるので、そのものは書かない。オーナー 2027-01-02 14:20 の 3）。
+ * 符号の形でない名前（部屋のフォルダの、知らない名前など）も同じに切る
+ */
+export const logCode = (code: string): string => `${code.slice(0, 4)}…`;
+
 export function newInviteCode(): string {
   const b = randomBytes(INVITE_LENGTH);
   let s = "";

@@ -13,7 +13,7 @@ import type { RoomGame, RoomRules } from "@mj/engine/online";
 import { real, within } from "./records.ts";
 import { detailOf, fullOf } from "./engine.ts";
 import { cleanName, derive, type Length, type Member, ROOM_LIFE_MS, type Room, type Seat, seatsOf, type TimeSetting } from "./rooms.ts";
-import { INVITE_ALPHABET, INVITE_LENGTH } from "./secrets.ts";
+import { INVITE_ALPHABET, INVITE_LENGTH, logCode } from "./secrets.ts";
 
 const FORMAT = "mj-room/1";
 const ROOM = "room.json";
@@ -124,7 +124,7 @@ export function fromJson(text: string, code: string, log: (s: string) => void = 
     const preset = (fullOf({ base: "fever-sanma", edits: {} }) as unknown as { time: TimeSetting }).time;
     const t = j.time;
     if (t.enabled !== preset.enabled || t.per_action !== preset.per_action || t.reserve !== preset.reserve) {
-      log(`rooms: ${code}/${ROOM} is an old fever room with time ${JSON.stringify(t)}: read with the time of fever-sanma ${JSON.stringify(preset)}`);
+      log(`rooms: ${logCode(code)}/${ROOM} is an old fever room with time ${JSON.stringify(t)}: read with the time of fever-sanma ${JSON.stringify(preset)}`);
       // 読んだ中身（このサーバーが JSON から作ったもの）の欄だけを替える。ファイルは書き換えない
       j.time = preset;
     }
@@ -227,11 +227,11 @@ export class RoomStore {
     const found: StoredRoom[] = [];
     for (const e of readdirSync(at, { withFileTypes: true })) {
       if (!e.isDirectory() || !CODE.test(e.name)) {
-        this.o.log(`rooms: ${e.name} is not as this server wrote it: left alone`);
+        this.o.log(`rooms: ${logCode(e.name)} is not as this server wrote it: left alone`);
         continue;
       }
       if (!this.ours(e.name)) {
-        this.o.log(`rooms: ${e.name} is not as this server wrote it (or its ${ROOM} cannot be read): left alone`);
+        this.o.log(`rooms: ${logCode(e.name)} is not as this server wrote it (or its ${ROOM} cannot be read): left alone`);
         continue;
       }
       if (!existsSync(join(at, e.name, ROOM))) {
@@ -241,7 +241,7 @@ export class RoomStore {
       }
       const r = fromJson(readFileSync(join(at, e.name, ROOM), "utf8"), e.name, this.o.log);
       if (typeof r === "string") {
-        this.o.log(`rooms: ${e.name}/${ROOM} cannot be read (${r}): left alone`);
+        this.o.log(`rooms: ${logCode(e.name)}/${ROOM} cannot be read (${r}): left alone`);
         continue;
       }
       if (this.o.clock() - r.room.touchedAt >= this.o.idleMs) {
@@ -253,7 +253,7 @@ export class RoomStore {
     }
     // 新しい方から上限まで（起きない見込み）
     found.sort((a, b) => b.room.touchedAt - a.room.touchedAt);
-    for (const r of found.slice(MAX_ROOMS)) this.o.log(`rooms: ${r.room.code} is over the ${MAX_ROOMS} rooms: not loaded, left alone`);
+    for (const r of found.slice(MAX_ROOMS)) this.o.log(`rooms: ${logCode(r.room.code)} is over the ${MAX_ROOMS} rooms: not loaded, left alone`);
     for (const r of found.slice(0, MAX_ROOMS)) {
       this.loaded.push(r);
       this.written.set(r.room.code, toJson(r.room, r.games));
@@ -301,7 +301,7 @@ export class RoomStore {
     this.written.delete(roomCode);
     this.add(roomCode, async () => {
       if (!CODE.test(roomCode) || !existsSync(join(this.dir, roomCode))) return;
-      if (!this.ours(roomCode)) return this.o.log(`rooms: ${roomCode} is not as this server wrote it: left alone`);
+      if (!this.ours(roomCode)) return this.o.log(`rooms: ${logCode(roomCode)} is not as this server wrote it: left alone`);
       for (const f of readdirSync(join(this.dir, roomCode))) await unlink(join(this.dir, roomCode, f));
       await rmdir(join(this.dir, roomCode));
     }, false);
@@ -315,7 +315,7 @@ export class RoomStore {
         this.failed++;
         // 次に同じ中身でも書き直す
         this.written.delete(roomCode);
-        this.o.log(`rooms: ${roomCode} not written: ${code(e)}`);
+        this.o.log(`rooms: ${logCode(roomCode)} not written: ${code(e)}`);
       },
     );
     this.queues.set(roomCode, q);
@@ -336,7 +336,7 @@ export class RoomStore {
       if (s) out.push(s);
       else bad++;
     }
-    if (bad) this.o.log(`rooms: ${roomCode}/${STATS} has ${bad} line(s) that cannot be read: skipped`);
+    if (bad) this.o.log(`rooms: ${logCode(roomCode)}/${STATS} has ${bad} line(s) that cannot be read: skipped`);
     return out;
   }
 

@@ -1,6 +1,7 @@
 // 待機中の部屋と通算成績が、サーバーを起動し直しても残ること（GAME_UI §10.2.21 の F4 の「入れ替えの後に戻ることのテスト」）。
 // Hub A で部屋を作って打ち、同じフォルダから Hub B を作る → 入室の鍵で戻ると、同じメンバー・ホスト・ルール・席（新しい席の鍵）・一覧・成績。
 // 打っている途中で止めた部屋は待機中に戻り、止めた対局は成績に入らない。成績のタブと表の数え方（GAME_FRIEND_FLOW §5）
+import { INVITE_ALPHABET, INVITE_LENGTH } from "../src/secrets.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,9 @@ beforeEach(() => {
   said = [];
 });
 afterEach(() => rmSync(top, { recursive: true, force: true }));
+// サーバーの記録（journalctl）に、招待の符号そのもの（16 字）を出さない。出すのは頭の数文字だけ（オーナー 2027-01-02 14:20 の 3）
+const WHOLE_CODE = new RegExp(`[${INVITE_ALPHABET}]{${INVITE_LENGTH}}`);
+afterEach(() => expect(said.filter((l) => WHOLE_CODE.test(l))).toEqual([]));
 
 const MATCH: HubOptions["match"] = { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => said.push(l) };
 const FORM = { rules: "tenhou-sanma", length: "single", time: { ...TIME, per_action: 7 } } as const;

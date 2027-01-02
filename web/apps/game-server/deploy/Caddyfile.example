@@ -5,5 +5,10 @@ example.com {
 	header Strict-Transport-Security "max-age=31536000"
 	# サーバーの中の台本だけが見る所
 	respond /status 404
-	reverse_proxy 127.0.0.1:8800
+	# X-Forwarded-For は、外から来た値を捨てて、つないできた相手の IP 1 つで上書きする（付け足さない）。サーバーは IP ごとの
+	# つなぎの数の上限にこの値を使うので、外の人が値を偽れないようにする（オーナー 2027-01-02 14:20 の 2、GUIDE §2.12 の「直した所」）。
+	# サーバーは 127.0.0.1 から来た時だけこの見出しを信じ、値が並んでいても最後の 1 つを読む（src/server.ts の clientIp）
+	reverse_proxy 127.0.0.1:8800 {
+		header_up X-Forwarded-For {remote_host}
+	}
 }

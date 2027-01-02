@@ -16,6 +16,26 @@ import { Rooms } from "./rooms.ts";
 const PING_MS = 15_000;
 /** 同時の受け口の数の上限（友人の数卓には十分。部屋の上限は 50） */
 const MAX_SOCKETS = 200;
+/**
+ * 1 つの IP からの同時の受け口の数の上限（オーナー 2027-01-02 14:20 の 2、GAME_SERVER_GUIDE §2.12 の「直した所」）。
+ * 同じ家（同じ IP）から家族・友人が 2 卓（8 人）で入り、つなぎ直しで古い受け口が閉じる前に新しい受け口が開く（一時 2 本）ことを考えて 16 本、
+ * それに別のタブの余りを足して 20 本。全体の上限（200）を 1 つの IP で使い切れないようにする（使い切るには 10 の IP が要る）
+ */
+const MAX_PER_IP = 20;
+/** この機械（Caddy）からのつなぎか */
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/**
+ * 受け口の出どころの IP：この機械（Caddy）から来た時だけ X-Forwarded-For を信じ、その最後の値（Caddy が付けた方。Caddyfile.example は
+ * 外から来た見出しを上書きする）。ほかの機械から直に来た時（家の LAN の待ち受けなど）は、見出しを偽れるので信じず、受け口の住所
+ */
+export function clientIp(req: IncomingMessage): string {
+  const own = req.socket.remoteAddress ?? "";
+  const xff = req.headers["x-forwarded-for"];
+  if (!LOOPBACK.has(own) || xff === undefined) return own;
+  const last = (Array.isArray(xff) ? xff.join(",") : xff).split(",").at(-1)!.trim();
+  return last === "" ? own : last;
+}
 /** 古い記録を片付ける間隔 */
 const SWEEP_MS = 3_600_000;
 /** 画面は止まった理由としてこの文を受ける（online.ts の onlineNote） */
@@ -31,6 +51,8 @@ export interface ServerOptions {
   /** 動いている版（/status と hello で返す。入れ替えの台本が、新しい版に替わったかを見る） */
   release: string;
   maxSockets?: number;
+  /** 1 つの IP からの受け口の数の上限（既定 MAX_PER_IP） */
+  maxPerIp?: number;
 }
 
 export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<RunningServer> {
@@ -61,6 +83,8 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
   if (cfg.selfOnly) http.on("connection", (x) => void (same(x) || x.destroy()));
   // 中身の大きさの上限は ws の受け口でも掛ける（大きい中身を読む前に切る）。受け口は一番大きい種類の上限（set_rules の 64 KB）で、
   // 種類ごとの上限（ほかは 16 KB）は読んだ後に messages.ts が見て、その中身だけを断る（接続は切らない）
+  /** IP ごとの開いている受け口の数 */
+  const perIp = new Map<string, number>();
   const wss = new WebSocketServer({
     server: http,
     path: "/ws",
@@ -68,11 +92,20 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     verifyClient: ({ origin, req }: { origin: string | undefined; req: IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
       if (!originOk(req.headers.origin ?? origin, cfg.origin)) return done(false, 403);
       if (wss.clients.size >= (o.maxSockets ?? MAX_SOCKETS)) return done(false, 503);
+      // IP ごとの上限を越えたら、新しい受け口だけを断る（今ある受け口は切らない）
+      if ((perIp.get(clientIp(req)) ?? 0) >= (o.maxPerIp ?? MAX_PER_IP)) return done(false, 429);
       done(true);
     },
   });
   let stopping = false;
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
+    const ip = clientIp(req);
+    perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
+    ws.once("close", () => {
+      const n = (perIp.get(ip) ?? 1) - 1;
+      if (n > 0) perIp.set(ip, n);
+      else perIp.delete(ip);
+    });
     let alive = true;
     ws.on("pong", () => (alive = true));
     const ping = setInterval(() => {
