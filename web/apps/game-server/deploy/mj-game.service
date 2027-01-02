@@ -23,8 +23,9 @@ Restart=on-failure
 RestartSec=2
 # 止めるとき：画面に知らせてから自分で終わる（長くて 2 秒ほど）
 TimeoutStopSec=10
-# 1 GB の貸しサーバーで、暴れても OS と Caddy を道連れにしない
-MemoryMax=600M
+# 2 GB の貸しサーバーで、暴れても OS と Caddy を道連れにしない。学習したモデルを置く（Q-対戦-17 の答え b、オーナー 2027-01-02：
+# モデル 1 つで打っている間 366〜390 MB、読んでいる間の一番高い所 500〜520 MB で、前の 600M では半分の線を越えたため 1200M に上げた）
+MemoryMax=1200M
 
 # できることを絞る：書ける所は上の StateDirectory だけ・ほかのプロセスや利用者の所は見えない
 NoNewPrivileges=yes
