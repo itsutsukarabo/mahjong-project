@@ -137,6 +137,29 @@ test("a tiles.set log with kita: the pulled norths are never drawn as a back, an
   expect(errors).toEqual([]);
 });
 
+// 自動ツモ（効果 6、フィーバーの T6 44f704f7）の和了：hora.pai は選んだ黒の牌、hora.drawn に色の付いた牌が入る（LOG_FORMAT §4.7）。
+// 結果の窓の和了牌の所は 2 枚を重ねて入れ替える（result.ts の winEl）ので、引いた色の牌も色の絵で出ること（オーナー 2027-01-02 07:40 の列の 2）。
+// 見本の局 5 のツモ和了（event_idx 126、pai 5m）に drawn を足した牌譜で確かめる（金東 Eg は見本の牌の設定の色の行）
+test("a tiles.set log: when hora.drawn is a coloured tile (auto tsumo, effect 6), the result window draws it with its coloured picture (pc)", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "pc の窓だけ");
+  const lines = SAMPLE.split("\n");
+  const at = lines.findIndex((l) => l.includes('"kyoku_idx":5,"event_idx":126,"type":"hora"'));
+  expect(at).toBeGreaterThan(0);
+  const hora = JSON.parse(lines[at]!) as { pai: string; drawn?: string };
+  expect(hora.pai).toBe("5m");
+  lines[at] = JSON.stringify({ ...hora, drawn: "Eg" });
+  const errors = await open(page, "&kyoku=5&event=127", lines.join("\n"));
+  const win = page.locator('#table [data-part="result"] .result-win').first();
+  await expect(win).toHaveClass(/win-swap/);
+  const got = await win.locator(".tile").evaluateAll((ts) => ts.map((t) => ({ tile: (t as HTMLElement).dataset.tile, face: (t as HTMLElement).dataset.face ?? null, back: t.classList.contains("tile-back") })));
+  expect(got).toEqual([
+    { tile: "5m", face: faceOf("5m"), back: false },
+    { tile: "Eg", face: faceOf("Eg"), back: false },
+  ]);
+  expect(faceOf("Eg")).not.toBe(faceOf("E"));
+  expect(errors).toEqual([]);
+});
+
 // 色の牌を抜いた卓の置き場は、抜いた順に 1 枚ずつ（Q-配信-11 の b、オーナー 2027-01-02 07:40）。見本の 9 局目（kyoku_idx 8）で、
 // 席 2 が銀の北 → 黒の北 → 黒の北の順に抜く（event_idx 6・8・10 の kita）。前の形（最後の 1 枚と「×枚数」）では銀の北が見えなかった
 test("a tiles.set log with kita: after a silver north and then black norths are pulled, every pulled north is shown in order (pc)", async ({ page }, info) => {
